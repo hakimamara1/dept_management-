@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import type { InvoiceReviewItem } from '@desktop-types/api'
 import { newIdempotencyKey } from '@/shared/api/client'
 import { AppButton, AppText, Card, ListRow, TextField } from '@/shared/components/ui'
+import { DateField } from '@/shared/components/DateField'
 import { FormSheet } from '@/shared/components/FormSheet'
 import { IconBubble } from '@/shared/components/Badge'
 import { QueryBoundary } from '@/shared/components/states'
@@ -19,6 +20,14 @@ import { SupplierSheet } from '@/modules/invoices/components/SupplierSheet'
 import { useInvoiceReview, useReviewMutations } from '@/modules/invoices/hooks/useInvoices'
 import { suggestSupplier } from '@/modules/invoices/lib/supplierMatch'
 import { useSuppliers } from '@/modules/suppliers/hooks/useSuppliers'
+
+function readErrorCodes(json: string | null | undefined): string[] {
+  try {
+    return (JSON.parse(json || '[]') as { code?: string }[]).flatMap((e) => (e.code ? [e.code] : []))
+  } catch {
+    return []
+  }
+}
 
 /** One line of the readiness checklist: done / not done, with the reason in words (never colour alone). */
 function Step({ done, label, detail }: { done: boolean; label: string; detail?: string }) {
@@ -51,11 +60,18 @@ export default function InvoiceReviewScreen() {
   const [pickSupplier, setPickSupplier] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [notes, setNotes] = useState('')
+  const [number, setNumber] = useState('')
   const approveKey = useRef(newIdempotencyKey())
   const data = query.data
   const pendingReview = data?.invoice.status === 'Pending Review'
 
   useEffect(() => { if (data) setNotes(data.invoice.notes ?? '') }, [data?.invoice.notes]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Values the AI couldn't read are saved as stand-ins and marked with a code — see docs/import-flow.md.
+  const errorCodes = readErrorCodes(data?.invoice.validation_errors)
+  const numberMissing = errorCodes.includes('NUMBER_MISSING')
+  const dateMissing = errorCodes.includes('DATE_MISSING')
+  useEffect(() => { if (data) setNumber(numberMissing ? '' : data.invoice.invoice_number) }, [data?.invoice.invoice_number, numberMissing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const fail = (e: Error) => Alert.alert(errorText(e, t))
 
@@ -96,6 +112,7 @@ export default function InvoiceReviewScreen() {
           const suggestedSupplier = !invoice.supplier_id ? suggestSupplier(invoice.ocr_supplier_name, suppliers.data ?? []) : null
           const blockers = [
             !invoice.supplier_id ? t('scan.needSupplier') : null,
+            dateMissing ? t('scan.needDate') : null,
             items.length === 0 ? t('scan.needItems') : null,
             unmatched.length > 0 ? `${unmatched.length} ${t('scan.unmatched')}` : null
           ].filter(Boolean) as string[]
@@ -125,7 +142,7 @@ export default function InvoiceReviewScreen() {
                   {invoice.ocr_supplier_name && !invoice.supplier_id ? (
                     <AppText variant="caption">{t('scan.aiRead')}: {invoice.ocr_supplier_name}</AppText>
                   ) : null}
-                  <AppText variant="muted">{formatDate(invoice.invoice_date)}</AppText>
+                  {!pendingReview && <AppText variant="muted">{formatDate(invoice.invoice_date)}</AppText>}
                   {pendingReview && suggestedSupplier && (
                     <AppButton
                       label={`${t('review.useSupplier')}: ${suggestedSupplier.name}`}
@@ -137,6 +154,28 @@ export default function InvoiceReviewScreen() {
                     <AppButton variant="outline" label={t('scan.chooseSupplier')} onPress={() => setPickSupplier(true)} />
                   )}
                 </Card>
+
+                {pendingReview && (
+                  <Card>
+                    <AppText variant="caption">{t('scan.number')}</AppText>
+                    <TextField
+                      value={number}
+                      placeholder={invoice.invoice_number}
+                      onChangeText={setNumber}
+                      onBlur={() => {
+                        const next = number.trim()
+                        if (next && (numberMissing || next !== invoice.invoice_number)) m.updateHeader.mutate({ invoiceNumber: next }, { onError: fail })
+                      }}
+                    />
+                    <DateField
+                      label={t('scan.date')}
+                      value={dateMissing ? '' : invoice.invoice_date}
+                      placeholder={t('expiry.pickDate')}
+                      onChange={(invoiceDate) => m.updateHeader.mutate({ invoiceDate }, { onError: fail })}
+                      error={dateMissing ? t('scan.needDate') : null}
+                    />
+                  </Card>
+                )}
 
                 {pendingReview && (suggestible.length > 0 || needNew.length > 0) && (
                   <View style={{ gap: spacing.sm }}>

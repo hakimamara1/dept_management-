@@ -98,7 +98,8 @@ export interface PendingInvoice {
   id: number
   invoice_number: string
   invoice_date: string
-  supplier_name: string
+  // null until chosen in review, when the AI couldn't read a supplier
+  supplier_name: string | null
   invoice_amount: number
   total_items: number
   pending_items: number
@@ -251,6 +252,12 @@ export interface InvoiceReviewResponse {
 // both just corrects name/quantity/unit/unitPrice without touching the match.
 export interface NewProductInput {
   unit: string
+}
+
+export interface UpdateInvoiceHeaderInput {
+  invoiceNumber?: string
+  invoiceDate?: string
+  supplierId?: number
 }
 
 export interface UpdateInvoiceItemInput {

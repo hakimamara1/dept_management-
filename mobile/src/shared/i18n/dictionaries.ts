@@ -273,6 +273,9 @@ const ar = {
   'scan.delete': 'حذف الفاتورة',
   'scan.deleteConfirm': 'حذف الفاتورة نهائياً بكل أصنافها وصورها؟',
   'scan.needSupplier': 'اختر المورد أولاً',
+  'scan.needDate': 'أدخل تاريخ الفاتورة أولاً',
+  'scan.number': 'رقم الفاتورة',
+  'scan.date': 'تاريخ الفاتورة',
   'scan.needItems': 'أضف صنفاً واحداً على الأقل',
   'scan.ocrDiff': 'المجموع كما قرأه الذكاء الاصطناعي'
 }
@@ -553,6 +556,9 @@ const fr: Dict = {
   'scan.delete': 'Supprimer la facture',
   'scan.deleteConfirm': 'Supprimer définitivement la facture, ses articles et ses photos ?',
   'scan.needSupplier': "Choisissez d'abord le fournisseur",
+  'scan.needDate': "Indiquez d'abord la date de la facture",
+  'scan.number': 'Numéro de facture',
+  'scan.date': 'Date de la facture',
   'scan.needItems': 'Ajoutez au moins un article',
   'scan.ocrDiff': "Total lu par l'IA"
 }
@@ -831,6 +837,9 @@ const en: Dict = {
   'scan.delete': 'Delete invoice',
   'scan.deleteConfirm': 'Permanently delete this invoice with its items and photos?',
   'scan.needSupplier': 'Choose the supplier first',
+  'scan.needDate': 'Enter the invoice date first',
+  'scan.number': 'Invoice number',
+  'scan.date': 'Invoice date',
   'scan.needItems': 'Add at least one item',
   'scan.ocrDiff': 'Total as read by the AI'
 }

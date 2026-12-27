@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AddInvoiceItemInput, UpdateInvoiceItemInput } from '@desktop-types/api'
+import type { AddInvoiceItemInput, UpdateInvoiceHeaderInput, UpdateInvoiceItemInput } from '@desktop-types/api'
 import { invoicesApi } from '../services/invoices.api'
 
 export const invoiceKeys = {
@@ -39,6 +39,7 @@ export function useReviewMutations(invoiceId: number) {
     addItem: useMutation({ mutationFn: (data: AddInvoiceItemInput) => invoicesApi.addItem(invoiceId, data), onSuccess: refresh }),
     deleteItem: useMutation({ mutationFn: (itemId: number) => invoicesApi.deleteItem(invoiceId, itemId), onSuccess: refresh }),
     updateNotes: useMutation({ mutationFn: (notes: string) => invoicesApi.updateNotes(invoiceId, notes), onSuccess: refresh }),
+    updateHeader: useMutation({ mutationFn: (data: UpdateInvoiceHeaderInput) => invoicesApi.updateHeader(invoiceId, data), onSuccess: refresh }),
     updateSupplier: useMutation({ mutationFn: (supplierId: number) => invoicesApi.updateSupplier(invoiceId, supplierId), onSuccess: refresh }),
     approve: useMutation({ mutationFn: (key: string) => invoicesApi.approve(invoiceId, key), onSuccess: refreshEverything }),
     deleteInvoice: useMutation({ mutationFn: () => invoicesApi.deleteInvoice(invoiceId), onSuccess: refresh })

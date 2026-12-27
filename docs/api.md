@@ -83,7 +83,7 @@ route below is rejected once the invoice is `Approved`.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/extract` | Multipart form, field name `invoice` (one image, 10MB limit). The frontend-facing import path — uploads a photo, `aiExtractionService.js` calls Replicate (`google/gemini-3.1-pro`) to extract the data, then feeds it into `processOcrResult()` unmodified. Also saves the photo as an attachment on the created invoice. Requires `REPLICATE_API_TOKEN` in `.env` — see `import-flow.md` |
+| POST | `/extract` | Multipart form, field name `invoice` repeated 1–3 times (the pages of **one** invoice, in order; images only, 7MB each). The frontend-facing import path — uploads the photos, `aiExtractionService.js` calls Replicate (`google/gemini-3.1-pro`) to extract the data, then feeds it into `processOcrResult()` unmodified. Also saves the photos as attachments on the created invoice; on any failure nothing is saved and the files are deleted. Requires `REPLICATE_API_TOKEN` in `.env` — see `import-flow.md` |
 | POST | `/ocr` | Body: raw OCR JSON payload. Always creates the invoice as `Pending Review` — no auto-approve. Runs `invoiceProcessor.processOcrResult()` — see `import-flow.md`. No frontend UI calls this anymore (replaced by `/extract`), but it's still reachable directly |
 | POST | `/manual` | Body: `{ supplierId, invoiceNumber, invoiceDate, invoiceTime?, currency?, discount?, tax?, paymentMethod?, notes?, items: [{productName, quantity, unitPrice, unit?, productId?, createNewProduct?: {unit}}] }`. For a handwritten invoice — no OCR JSON, typed in directly. Lands at `Pending Review` like an OCR import. Runs `invoiceProcessor.createManualInvoice()` |
 | DELETE | `/:id` | Deletes the whole invoice — header, items, and attachments (files + rows). **Pending Review only** — for one created by mistake. Does not reverse anything, because a Pending invoice never posted stock/debt/accounting in the first place |
@@ -92,10 +92,11 @@ route below is rejected once the invoice is `Approved`.
 | GET | `/pending` | Invoices awaiting review |
 | GET | `/approved?limit=20&offset=0` | Paginated |
 | GET | `/:id/review` | Invoice header (incl. `approved_at`, `source`) + line items (with match candidates) + `attachments`. Backs both the Pending-Review edit UI and the Approved read-only view page — same endpoint, works for either status |
+| PATCH | `/:id/header` | Body: `{ invoiceNumber?, invoiceDate?, supplierId? }`. Corrects the header; only the fields sent change, and only their validation errors are cleared. 400 if it would duplicate another invoice of that supplier. **Pending Review only** |
 | PATCH | `/:id/items/:itemId` | Body: `{ productName?, quantity?, unit?, unitPrice?, productId?, createNewProduct?: {unit} }`. Corrects fields and/or resolves the product match. **Pending Review only** |
 | POST | `/:id/items` | Body: `{ productName, quantity, unit?, unitPrice, productId?, createNewProduct?: {unit} }`. Adds a missing line. **Pending Review only** |
 | DELETE | `/:id/items/:itemId` | Removes an incorrect line; rejected if it's the last one. **Pending Review only** |
-| POST | `/:id/approve` | No body. Requires every item to already have `product_id` set — 400 naming the unmatched items otherwise. Locks the invoice and posts stock/debt/cost/accounting |
+| POST | `/:id/approve` | No body. Requires a supplier, a confirmed date (no `DATE_MISSING` error), and `product_id` on every item — 400 saying what's missing otherwise. Locks the invoice and posts stock/debt/cost/accounting |
 | PATCH | `/:id/notes` | Body: `{ notes }`. The one field still editable after approval |
 
 Uploaded attachment photos are served statically at `GET /uploads/<file_path>` (e.g. `/uploads/invoice-attachments/12-1737..._photo.jpg`), mounted in `app.js` — not under `/api`.

@@ -22,7 +22,7 @@ Currency: `دج` (Algerian Dinar). UI language: Arabic (RTL). Domain: wholesale/
 
 1. **Ingest** — An external OCR/AI step (not part of this repo) turns a photo of a supplier invoice into JSON (see `invoice.json` for the exact shape: invoice header, supplier, line items). That JSON is POSTed to `/api/invoices/ocr`.
 2. **Validate** — Required fields, math consistency (`quantity × unit_price ≈ total_price`), balance consistency (`previous_balance + invoice_amount − discount ≈ new_balance`), and duplicate-invoice detection (`invoice_number` + supplier).
-3. **Match the supplier** — Exact (case-insensitive) match, then fuzzy match (substring / length-ratio similarity, threshold 0.85), then auto-create.
+3. **Choose the supplier** — The name on the paper is only a hint; the user picks the supplier in review.
 4. **Match each line item to a product** — Arabic-aware normalization (strips diacritics, unifies alef/ya/kaf variants, strips filler words like "أصلي/عادي") feeding a Jaro-Winkler + token-overlap similarity score, with a learned alias table (`product_aliases`) so repeat OCR spellings resolve instantly.
 5. **Auto-approve or route to human review** — If validation passes and every line item matched with high confidence, the invoice is auto-approved. Otherwise it lands in a review queue where a human confirms matches or creates new products (`/api/invoices/:id/approve`).
 6. **On approval, cascade the business effects**:
@@ -63,7 +63,7 @@ The desktop app is genuinely offline-first: Electron spawns the same Express/SQL
 | Database | SQLite via `better-sqlite3` (synchronous, WAL journal mode, FK enforcement on) |
 | Desktop shell | Electron, spawning the Express backend as a local child process |
 | Frontend | React 19 + TypeScript + Vite, Tailwind v4 + shadcn/ui (hand-written, not CLI-generated), Zustand (UI state), TanStack Query (server state), TanStack Table, React Hook Form + Zod, Recharts, React Router (`HashRouter`), Sonner |
-| Fuzzy matching | Hand-rolled Jaro-Winkler + token-overlap (products), substring/length-ratio (suppliers) |
+| Fuzzy matching | Hand-rolled Jaro-Winkler + token-overlap (products), same matcher, only to ask the user (suppliers) |
 | File upload | `multer` is a declared dependency but **no upload route currently uses it** — invoices arrive as already-extracted JSON, not images |
 | Config | `dotenv` is a declared dependency but **unused** — port (`3000`) and DB path are hardcoded |
 
@@ -142,7 +142,7 @@ src/
   services/
     invoiceProcessor.js      Orchestrates the OCR → validate → match → approve pipeline
     validationService.js     Field/math/duplicate checks
-    supplierMatcher.js       Supplier find-or-create with fuzzy matching
+    supplierMatcher.js       Supplier find-or-create (not used by photo import)
     productMatcher.js        Product matching (aliases → exact → Jaro-Winkler+tokens)
     stockService.js          Stock ledger reads/writes
     debtService.js           Supplier debt ledger reads/writes
@@ -173,7 +173,7 @@ invoices.db                  Stray empty DB file at repo root (unused — the re
 Full detail and reasoning for each of these: [`docs/roadmap.md`](docs/roadmap.md).
 
 - **No authentication or authorization** on any route — anyone who can reach port 3000 can read/write invoices, adjust stock, record payments, and edit accounting entries. Single-user offline-desktop assumption throughout; would need revisiting from scratch for any networked/multi-user deployment.
-- **No automated tests** — the matching thresholds, balance math, and double-entry assertions have no regression coverage. Verification so far has been manual (`curl` + browser click-through).
+- **Few automated tests** — `npm test` covers the photo-upload import only; the matching thresholds, balance math, and double-entry assertions have no regression coverage.
 - **`product_aliases.normalized_alias` is globally unique**, not scoped per supplier — the same shorthand text can only ever map to one product across all suppliers, which will misfire if two unrelated products get abbreviated the same way by OCR.
 - **Two SQLite files exist** — `invoices.db` at the repo root is empty/unused; the live database is `src/data/invoices.db`. Worth deleting the root one to avoid confusion.
 - **`dotenv` and `multer` are installed but not wired up** — port/DB path are hardcoded, and there's no route that accepts an uploaded invoice image, meaning OCR extraction must currently happen entirely outside this codebase.

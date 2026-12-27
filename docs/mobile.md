@@ -36,7 +36,7 @@ A phone may call **exactly the method + path combinations the app uses** — abo
 | Suppliers | list, one, ledger; `POST …/payments` |
 | Customers | list, one, statement; `POST …/payments` |
 | Products | list (+`?barcode=`), search, one, buy & sold price history; create, edit, sale price |
-| Purchase invoices | pending list, review, scan (`/extract`), edit line / notes / supplier, add line, approve, delete (Pending Review only — enforced by the backend) |
+| Purchase invoices | pending list, review, scan (`/extract`), edit line / notes / supplier / number / date, add line, approve, delete (Pending Review only — enforced by the backend) |
 | Expiry | list, create, edit, set status, delete |
 | Pairing | `POST /api/mobile/pair` (code), `GET …/handshake`, `POST …/unpair` (a phone revokes only itself) |
 

@@ -29,6 +29,7 @@ const productMatcher = require('./productMatcher');
 const validationService = require('./validationService');
 const { normalizeArabic } = require('../utils/arabicNormalizer');
 const { parseNumber } = require('../utils/parseNumber');
+const { UNREADABLE_ITEM_NAME, cleanText, toIsoDate, parseInvoiceDate } = require('../utils/ocrFields');
 
 // ═══════════════════════════════════════════════════════════════
 // NEW: Import the three services we just built
@@ -44,19 +45,18 @@ class InvoiceProcessor {
     // Always lands at 'Pending Review', regardless of match confidence —
     // no auto-approve. The business owner reviews and corrects every
     // invoice before it becomes a real business record (see class docblock).
+    // A value the AI couldn't read never blocks the import: it gets a
+    // stand-in plus a validation error, and the user corrects it in review.
     // ═══════════════════════════════════════════════════════════════
     processOcrResult(ocrJson) {
+        if (!ocrJson || typeof ocrJson !== 'object' || Array.isArray(ocrJson)) {
+            throw new Error('بيانات الفاتورة المستخرجة غير صالحة — حاول مرة أخرى أو أدخلها يدوياً');
+        }
+
         const transaction = db.transaction(() => {
 
             // ── Phase 2: Validate ──
             const validation = validationService.validateInvoice(ocrJson);
-
-            const duplicateCheck = validationService.checkDuplicate(
-                ocrJson.invoice_number, ocrJson.supplier?.name
-            );
-            if (duplicateCheck.isDuplicate) {
-                throw new Error(`Duplicate invoice: ${duplicateCheck.existingInvoice.id}`);
-            }
 
             // ── Phase 3: Supplier — always requires manual confirmation ──
             // No automatic matching or creation here (see business-rules.md):
@@ -66,7 +66,13 @@ class InvoiceProcessor {
             // user on the review page (updateInvoiceSupplier), and
             // approveInvoice refuses to post until a real supplier is picked.
             const supplierId = null;
-            const ocrSupplierName = ocrJson.supplier?.name || null;
+            const ocrSupplierName = cleanText(ocrJson.supplier?.name);
+
+            // The exact name is enough to refuse the same paper early; any
+            // other spelling is caught when the supplier is picked.
+            const invoiceNumber = cleanText(ocrJson.invoice_number) || this._nextTemporaryNumber();
+            const sameName = ocrSupplierName && db.stmts.suppliers.getByName.get(ocrSupplierName);
+            if (sameName) this._requireUniqueNumber(invoiceNumber, sameName.id);
 
             // Sanitize every OCR-supplied numeric field up front. OCR
             // extraction sometimes returns a formatted string ("99,220.00")
@@ -80,7 +86,10 @@ class InvoiceProcessor {
                 const unitPrice = parseNumber(item.unit_price);
                 const totalPrice = item.total_price != null ? parseNumber(item.total_price) : quantity * unitPrice;
                 return {
-                    ...item,
+                    product_name: cleanText(item.product_name) || UNREADABLE_ITEM_NAME,
+                    package: cleanText(item.package),
+                    unit: cleanText(item.unit),
+                    notes: cleanText(item.notes),
                     quantity,
                     unit_price: unitPrice,
                     discount: parseNumber(item.discount),
@@ -97,19 +106,19 @@ class InvoiceProcessor {
 
             // Insert Invoice — always 'Pending Review' at creation time
             const invoiceResult = db.stmts.insertInvoice.run(
-                ocrJson.invoice_number,
-                this.parseDate(ocrJson.invoice_date),
-                ocrJson.invoice_time || null,
+                invoiceNumber,
+                parseInvoiceDate(ocrJson.invoice_date) || toIsoDate(new Date()),
+                cleanText(ocrJson.invoice_time),
                 supplierId,
-                ocrJson.currency || 'دج',
+                cleanText(ocrJson.currency) || 'دج',
                 parseNumber(ocrJson.previous_balance),
                 calculatedTotal,
                 parseNumber(ocrJson.invoice_amount, null),
                 parseNumber(ocrJson.discount),
                 parseNumber(ocrJson.tax),
                 parseNumber(ocrJson.new_balance),
-                ocrJson.payment_method || null,
-                ocrJson.notes || null,
+                cleanText(ocrJson.payment_method),
+                cleanText(ocrJson.notes),
                 'Pending Review',
                 JSON.stringify(validation.errors),
                 'ocr',
@@ -121,18 +130,20 @@ class InvoiceProcessor {
 
             // ── Phase 4: Match Products (best-effort suggestion only —
             // nothing here is final, the user corrects it in the review UI) ──
-            for (const item of sanitizedItems) {
+            for (const [index, item] of sanitizedItems.entries()) {
                 const normalizedName = normalizeArabic(item.product_name);
-                const matchResult = productMatcher.matchProduct(item.product_name);
+                const matchResult = item.product_name === UNREADABLE_ITEM_NAME
+                    ? { status: 'Pending', confidence: 0, suggestedId: null }
+                    : productMatcher.matchProduct(item.product_name);
 
                 const itemResult = db.stmts.insertInvoiceItem.run(
                     invoiceId,
                     matchResult.status === 'Matched' ? matchResult.suggestedId : null,
-                    item.line_number,
+                    index + 1, // printed numbering can restart on each page
                     item.product_name,
                     normalizedName,
-                    item.package || null,
-                    item.unit || null,
+                    item.package,
+                    item.unit,
                     item.quantity,
                     item.unit_price,
                     item.discount,
@@ -141,7 +152,7 @@ class InvoiceProcessor {
                     matchResult.status === 'Matched' ? 'Matched' : 'Pending',
                     matchResult.confidence,
                     matchResult.suggestedId,
-                    item.notes || null
+                    item.notes
                 );
 
                 if (matchResult.status !== 'Matched') {
@@ -380,8 +391,13 @@ class InvoiceProcessor {
     // updateInvoiceItem and addInvoiceItem — either an existing productId
     // or a brand-new product created on the spot (with its own unit).
     _resolveItemProduct(ocrName, { productId, createNewProduct }) {
+        if (createNewProduct && !productId && ocrName === UNREADABLE_ITEM_NAME) {
+            throw new Error('اكتب اسم الصنف أولاً قبل إنشاء منتج جديد');
+        }
         if (productId) {
-            productMatcher.confirmMatch(ocrName, productId);
+            // Learning the stand-in as an alias would match every future
+            // unreadable line to this product.
+            if (ocrName !== UNREADABLE_ITEM_NAME) productMatcher.confirmMatch(ocrName, productId);
             return { productId, matchStatus: 'UserSelected' };
         }
         if (createNewProduct) {
@@ -389,6 +405,74 @@ class InvoiceProcessor {
             return { productId: newProductId, matchStatus: 'NewProduct' };
         }
         return null;
+    }
+
+    // First free "بدون-رقم-YYYYMMDD-N" for today, for an invoice with no
+    // readable number (the column is NOT NULL and unique per supplier).
+    _nextTemporaryNumber() {
+        const prefix = `بدون-رقم-${toIsoDate(new Date()).replace(/-/g, '')}-`;
+        const isTaken = db.prepare('SELECT 1 FROM purchase_invoices WHERE invoice_number = ?');
+        let n = 1;
+        while (isTaken.get(prefix + n)) n++;
+        return prefix + n;
+    }
+
+    _requireUniqueNumber(invoiceNumber, supplierId, excludeId) {
+        const existing = validationService.findDuplicate(invoiceNumber, supplierId, excludeId);
+        if (existing) {
+            const state = existing.status === 'Approved' ? 'معتمدة' : 'قيد المراجعة';
+            throw new Error(`الفاتورة رقم ${invoiceNumber} للمورد ${existing.supplier_name} موجودة مسبقاً (${state})`);
+        }
+    }
+
+    // Corrects number/date/supplier. Only the fields passed are changed, and
+    // only their validation errors are cleared — so saving a new number never
+    // counts as confirming a date the AI couldn't read.
+    updateInvoiceHeader(invoiceId, { invoiceNumber, invoiceDate, supplierId } = {}) {
+        const transaction = db.transaction(() => {
+            const invoice = this._requirePendingInvoice(invoiceId);
+            const next = { number: invoice.invoice_number, date: invoice.invoice_date, supplierId: this._existingSupplierId(invoice.supplier_id) };
+            const corrected = [];
+
+            if (invoiceNumber !== undefined) {
+                next.number = cleanText(invoiceNumber);
+                if (!next.number) throw new Error('رقم الفاتورة مطلوب');
+                corrected.push('invoice_number');
+            }
+            if (invoiceDate !== undefined) {
+                next.date = parseInvoiceDate(invoiceDate);
+                if (!next.date) throw new Error('تاريخ الفاتورة غير صالح');
+                corrected.push('invoice_date');
+            }
+            if (supplierId !== undefined) {
+                next.supplierId = this._existingSupplierId(Number(supplierId));
+                if (!next.supplierId) throw new Error('المورد غير موجود');
+                corrected.push('supplier.name');
+            }
+
+            this._requireUniqueNumber(next.number, next.supplierId, invoiceId);
+
+            const errors = this._validationErrors(invoice).filter((e) => !corrected.includes(e.field));
+            db.stmts.updateInvoiceHeader.run(next.number, next.date, next.supplierId, JSON.stringify(errors), invoiceId);
+            return { success: true };
+        });
+
+        return transaction();
+    }
+
+    // Null for an invoice with no supplier, or whose supplier was since
+    // deleted from the database.
+    _existingSupplierId(supplierId) {
+        return db.prepare('SELECT id FROM suppliers WHERE id = ?').get(supplierId)?.id ?? null;
+    }
+
+    _validationErrors(invoice) {
+        try {
+            const errors = JSON.parse(invoice.validation_errors || '[]');
+            return Array.isArray(errors) ? errors : [];
+        } catch {
+            return [];
+        }
     }
 
     updateInvoiceItem(invoiceId, itemId, { productName, quantity, unit, unitPrice, productId, createNewProduct }) {
@@ -410,9 +494,12 @@ class InvoiceProcessor {
             const resolution = this._resolveItemProduct(newName, { productId, createNewProduct });
             const finalProductId = resolution ? resolution.productId : item.product_id;
             const finalMatchStatus = resolution ? resolution.matchStatus : item.match_status;
+            const finalName = newName === UNREADABLE_ITEM_NAME && productId
+                ? db.stmts.getProductById.get(productId).name
+                : newName;
 
             db.stmts.updateInvoiceItem.run(
-                newName, newUnit, newQty, newPrice, newTotal,
+                finalName, newUnit, newQty, newPrice, newTotal,
                 finalProductId, finalMatchStatus, itemId
             );
             db.stmts.recalculateInvoiceTotal.run(invoiceId, invoiceId);
@@ -526,16 +613,10 @@ class InvoiceProcessor {
     // matching/creation was removed; this is the one place that fills it
     // in, from an explicit user choice on the review page.
     updateInvoiceSupplier(invoiceId, supplierId) {
-        this._requirePendingInvoice(invoiceId);
         if (!supplierId) {
             throw new Error('المورد مطلوب');
         }
-        const supplier = db.stmts.suppliers.getById.get(supplierId);
-        if (!supplier) {
-            throw new Error('المورد غير موجود');
-        }
-        db.stmts.updateInvoiceSupplier.run(supplierId, invoiceId);
-        return { success: true };
+        return this.updateInvoiceHeader(invoiceId, { supplierId });
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -548,8 +629,11 @@ class InvoiceProcessor {
         const transaction = db.transaction(() => {
             const invoice = this._requirePendingInvoice(invoiceId);
 
-            if (!invoice.supplier_id) {
+            if (!this._existingSupplierId(invoice.supplier_id)) {
                 throw new Error('لا يمكن اعتماد الفاتورة — لم يتم تحديد المورد');
+            }
+            if (this._validationErrors(invoice).some((e) => e.code === 'DATE_MISSING')) {
+                throw new Error('لا يمكن اعتماد الفاتورة — أدخل تاريخ الفاتورة أولاً');
             }
 
             const items = db.stmts.getInvoiceItems.all(invoiceId);
@@ -569,18 +653,6 @@ class InvoiceProcessor {
         });
 
         return transaction();
-    }
-
-    // ═══════════════════════════════════════════════════════════════
-    // UTILITY: Parse DD/MM/YYYY → YYYY-MM-DD
-    // ═══════════════════════════════════════════════════════════════
-    parseDate(dateStr) {
-        if (!dateStr) return null;
-        const parts = dateStr.split('/');
-        if (parts.length === 3) {
-            return `${parts[2]}-${parts[1]}-${parts[0]}`;
-        }
-        return dateStr;
     }
 }
 

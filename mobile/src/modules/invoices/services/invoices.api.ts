@@ -4,6 +4,7 @@ import type {
   AddInvoiceItemInput,
   InvoiceReviewResponse,
   PendingInvoice,
+  UpdateInvoiceHeaderInput,
   UpdateInvoiceItemInput
 } from '@desktop-types/api'
 
@@ -27,6 +28,7 @@ export const invoicesApi = {
   addItem: (invoiceId: number, data: AddInvoiceItemInput) => api.post(`/api/invoices/${invoiceId}/items`, data),
   deleteItem: (invoiceId: number, itemId: number) => api.delete(`/api/invoices/${invoiceId}/items/${itemId}`),
   updateNotes: (invoiceId: number, notes: string) => api.patch(`/api/invoices/${invoiceId}/notes`, { notes }),
+  updateHeader: (invoiceId: number, data: UpdateInvoiceHeaderInput) => api.patch(`/api/invoices/${invoiceId}/header`, data),
   updateSupplier: (invoiceId: number, supplierId: number) => api.patch(`/api/invoices/${invoiceId}/supplier`, { supplierId }),
   approve: (invoiceId: number, key: string) =>
     api.post<{ success: boolean; invoiceId: number }>(`/api/invoices/${invoiceId}/approve`, undefined, { idempotencyKey: key }),

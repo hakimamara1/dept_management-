@@ -39,7 +39,9 @@ transition between them is one-way:
   decisions, submit as a batch" step anymore. Editing is always inert: it
   only ever touches `purchase_invoice_items`, never stock/debt/accounting.
 - **Approved** — the result of `POST /api/invoices/:id/approve` (no body).
-  Requires **every** item to already carry a real `product_id`; rejects
+  Requires a supplier and a confirmed date (see "Values the AI couldn't
+  read" in `import-flow.md`), and **every** item to already carry a real
+  `product_id`; rejects
   with a message naming every still-unmatched item otherwise — there is no
   partial approval. On success: `status='Approved'`, then
   `executeBusinessLogic()` posts stock/debt/cost/accounting in one shot.
@@ -103,7 +105,7 @@ a supplier's handwritten invoice, where there's no OCR JSON to paste. Lands
 at `Pending Review` exactly like an OCR import and goes through the exact
 same editing/approval pipeline above; the only real differences:
 - The supplier is picked directly (`SupplierPicker`), so there's no
-  `supplierMatcher` fuzzy-matching step.
+  `supplierMatcher` step.
 - Every item requires a deliberate product decision at entry time — either
   an existing `productId` or `createNewProduct` — so `match_status` is
   always `UserSelected`/`NewProduct`, never `Pending`. There's no OCR

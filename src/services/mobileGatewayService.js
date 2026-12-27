@@ -61,7 +61,7 @@ const PHONE_ROUTES = [
     ['GET', /^\/api\/invoices\/pending$/],
     ['GET', /^\/api\/invoices\/\d+\/review$/],
     ['POST', /^\/api\/invoices\/extract$/],
-    ['PATCH', /^\/api\/invoices\/\d+\/(notes|supplier)$/],
+    ['PATCH', /^\/api\/invoices\/\d+\/(notes|supplier|header)$/],
     ['PATCH', /^\/api\/invoices\/\d+\/items\/\d+$/],
     ['POST', /^\/api\/invoices\/\d+\/(items|approve)$/],
     ['DELETE', /^\/api\/invoices\/\d+$/],
