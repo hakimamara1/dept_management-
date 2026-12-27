@@ -132,16 +132,91 @@ anything — it silently kept the host macOS binary the whole time,
 which was the original bug.** Genuine cross-building only works when
 a matching prebuild happens to exist; it cannot be relied on.
 
-The reliable fix is: **build the Windows installer on Windows** — either
-a real Windows machine, or the `windows-latest` leg of
-`.github/workflows/build-desktop.yml` (added alongside this fix). There,
-`npm run dist:win` rebuilds `better-sqlite3` **natively** (same OS as the
-target, so node-gyp compiles it directly, no prebuild or cross-compiler
-needed) and always produces a working binary. Local `npm run dist:win` on
-this Mac remains available for exactly the cases where a prebuild does
-exist (older Electron versions, or once one is published for the current
-one) — `verify-native-binary.js` will tell you plainly if it didn't work,
-instead of shipping a broken installer.
+**Correction — building natively on Windows CI did not fix this by
+itself.** The `windows-latest` leg of `.github/workflows/build-desktop.yml`
+hit the exact same `"No prebuilt binaries found"` failure, because the gap
+isn't cross-compilation — it's a genuine version mismatch between the two
+pinned dependencies:
+
+- `desktop/package.json` pinned `electron@43.1.1`, whose Node-ABI is **148**
+  (`require('node-abi').getAbi('43.1.1', 'electron')`).
+- The locked `better-sqlite3@12.11.1` (root `package.json`) has never
+  published a prebuilt binary for ABI 148, on **any** platform — confirmed
+  by listing every asset in its `v12.11.1` GitHub release; the highest
+  Electron ABI it ships is 146. (A newer `v12.12.0` release does add ABI
+  148, including win32-x64, but as of this writing it isn't published to
+  the npm registry yet — `npm view better-sqlite3@12.12.0` 404s — so
+  bumping the semver range isn't currently an option.)
+
+So on **any** platform, native or cross-built, `prebuild-install` was
+guaranteed to fail to find a binary and fall through to `node-gyp`
+compiling from source — which is what actually broke, both locally and in
+CI.
+
+**Fix**: pin `desktop/package.json`'s `electron` devDependency to
+`^42.7.0` instead (ABI 146) — a version that `better-sqlite3@12.11.1` *has*
+a prebuilt binary for on every platform, including win32-x64. Verified
+locally: `npm run rebuild:native:win` now logs `installed prebuilt module:
+better-sqlite3` / `✔ Rebuild Complete` (previously: `No prebuilt binaries
+found`), and `verify-native-binary.js` confirms the resulting file is a
+genuine `PE32+ ... for MS Windows` binary. No source compile, no
+toolchain, no cross-compile question involved at all — the prebuilt
+binary is just downloaded. The desktop app itself only uses long-stable
+Electron APIs (`app`, `BrowserWindow`, `shell`, `contextBridge`), so the
+42.x pin has no functional impact. Revisit this pin once `better-sqlite3`
+publishes an npm release with ABI-148 prebuilds.
+
+#### Incident 2: `electron-rebuild` ENOENT on the real Windows CI runner
+
+The ABI fix above was necessary but **not sufficient** — pushed and
+re-run on an actual `windows-latest` GitHub Actions runner, the build
+failed earlier than expected, before `electron-rebuild` ever got to run:
+
+```
+Error: spawnSync D:\a\...\desktop\node_modules\.bin\electron-rebuild ENOENT
+    at Object.<anonymous> (D:\a\...\desktop\scripts\rebuild-native.js:24:5)
+```
+
+Root cause: `rebuild-native.js` called `execFileSync` directly on
+`node_modules/.bin/electron-rebuild`. On macOS/Linux that path is a
+**symlink to a shebang script** (`@electron/rebuild/lib/cli.js`, starting
+with `#!/usr/bin/env node`) — the OS resolves the symlink and follows the
+shebang to run it under `node`. Windows has no shebang support at all;
+trying to directly execute that same extensionless file throws `ENOENT`
+before any of `electron-rebuild`'s own logic (prebuild-install vs.
+node-gyp) ever runs. This is an entirely different bug from Incident 1 —
+it would have blocked *any* target, ABI-matched or not.
+
+Fixed by resolving `@electron/rebuild`'s actual JS entry point (its
+`package.json` `bin` field: `lib/cli.js`) and invoking it as
+`execFileSync(process.execPath, [entryPath, ...flags])` instead of
+executing the `.bin` shim path — this runs identically on every platform
+since it never depends on shebang support or Windows-specific `.cmd`
+shims. Verified locally that both `rebuild:native:mac` and
+`rebuild:native:win` still work correctly after this change.
+
+#### Incident 3: `restore:native` failing in CI masked a successful build
+
+With Incidents 1 and 2 both fixed, a real `windows-latest` CI run got all
+the way through: native rebuild, `verify-native-binary.js`, and
+`electron-builder` all succeeded, producing a real
+`Spice ERP Setup 0.1.0.exe`. The job still failed, though — on the
+trailing `restore:native` step, which runs `npm rebuild better-sqlite3`
+against plain Node (not Electron) to undo the packaging rebuild's effect
+on the shared root `node_modules`, so a developer's own `npm run dev`
+(system Node) isn't left broken. In CI, that install hit yet another
+version gap (no `better-sqlite3` prebuild for the runner's Node 20.20.2)
+and fell to `node-gyp`, which then couldn't locate a Visual Studio install
+it recognized on the runner.
+
+The fix here isn't another version alignment — it's recognizing this step
+has no purpose in CI at all. A GitHub Actions runner is destroyed right
+after the job ends; there's no local dev backend running in it to restore
+ABI for. `desktop/scripts/restore-native.js` now checks `process.env.CI`
+(set automatically by GitHub Actions) and no-ops there, while still
+running the real restore on a developer's own machine. This was the last
+step in the chain — with it fixed, the CI-produced `.exe` is no longer
+silently discarded by a failed job.
 
 ### 5. Icon
 

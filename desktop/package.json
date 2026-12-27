@@ -14,7 +14,7 @@
     "rebuild:native:win": "node scripts/rebuild-native.js win32 x64",
     "verify:native:mac": "node scripts/verify-native-binary.js darwin",
     "verify:native:win": "node scripts/verify-native-binary.js win32",
-    "restore:native": "npm --prefix .. run rebuild:dev",
+    "restore:native": "node scripts/restore-native.js",
     "dist:mac": "npm run build && npm run rebuild:native:mac && npm run verify:native:mac && electron-builder --mac && npm run restore:native",
     "dist:win": "npm run build && npm run rebuild:native:win && npm run verify:native:win && electron-builder --win && npm run restore:native",
     "dist": "npm run dist:mac && npm run dist:win"
@@ -36,6 +36,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.24.0",
+    "qrcode": "^1.5.4",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-hook-form": "^7.81.0",
@@ -51,10 +52,11 @@
     "@tailwindcss/vite": "^4.3.2",
     "@tanstack/react-query-devtools": "^5.101.2",
     "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^43.1.1",
+    "electron": "^42.7.0",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "tailwindcss": "^4.3.2",
@@ -73,12 +75,28 @@
       "out/**/*"
     ],
     "extraResources": [
-      { "from": "../src", "to": "backend", "filter": ["**/*", "!data"] },
-      { "from": "../node_modules", "to": "backend/node_modules" },
-      { "from": "../package.json", "to": "backend/package.json" }
+      {
+        "from": "../src",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!data"
+        ]
+      },
+      {
+        "from": "../node_modules",
+        "to": "backend/node_modules"
+      },
+      {
+        "from": "../package.json",
+        "to": "backend/package.json"
+      }
     ],
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "category": "public.app-category.business",
       "icon": "build/icon.png"
     },
@@ -88,7 +106,8 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh"
     }
   }
 }

@@ -10,11 +10,20 @@ const QUERIES = {
   suppliers: {
     getById: `SELECT * FROM suppliers WHERE id = ?`,
     getByName: `SELECT * FROM suppliers WHERE LOWER(name) = LOWER(?)`,
-    getAll: `SELECT * FROM suppliers ORDER BY name`,
+    // invoice_count/last_invoice_date count Approved invoices only — a
+    // Pending Review invoice isn't real debt yet (same rule as everywhere).
+    getAll: `SELECT s.*,
+                    (SELECT COUNT(*) FROM purchase_invoices WHERE supplier_id = s.id AND status = 'Approved') AS invoice_count,
+                    (SELECT MAX(invoice_date) FROM purchase_invoices WHERE supplier_id = s.id AND status = 'Approved') AS last_invoice_date
+                 FROM suppliers s ORDER BY s.name`,
     insert: `INSERT INTO suppliers (name, phone, email, address, tax_number, commercial_register, current_balance)
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
     updateBalance: `UPDATE suppliers SET current_balance = ? WHERE id = ?`,
-    search: `SELECT * FROM suppliers WHERE name LIKE ? ORDER BY name LIMIT 20`
+    update: `UPDATE suppliers SET name = ?, phone = ?, email = ?, address = ?, tax_number = ?, commercial_register = ? WHERE id = ?`,
+    search: `SELECT s.*,
+                    (SELECT COUNT(*) FROM purchase_invoices WHERE supplier_id = s.id AND status = 'Approved') AS invoice_count,
+                    (SELECT MAX(invoice_date) FROM purchase_invoices WHERE supplier_id = s.id AND status = 'Approved') AS last_invoice_date
+                 FROM suppliers s WHERE s.name LIKE ? ORDER BY s.name LIMIT 20`
   },
 
   // ─── PRODUCTS ───
@@ -101,10 +110,11 @@ const QUERIES = {
                      WHERE pi.status = 'Pending Review'
                      GROUP BY pi.id
                      ORDER BY pi.created_at DESC`,
+    // Cancelled ones stay in this list: they were posted and reversed.
     getApproved: `SELECT pi.*, s.name as supplier_name
                       FROM purchase_invoices pi
                       JOIN suppliers s ON pi.supplier_id = s.id
-                      WHERE pi.status = 'Approved'
+                      WHERE pi.status IN ('Approved', 'Cancelled')
                       ORDER BY pi.invoice_date DESC
                       LIMIT ? OFFSET ?`,
     insert: `INSERT INTO purchase_invoices
@@ -317,54 +327,61 @@ const QUERIES = {
   // fan-out bug where joining sales_invoices AND customer_payments in
   // the same query multiplies rows and overcounts both sums.
   customers: {
+    // Same column logic as getSummary below (adjustments excluded from
+    // payment totals, folded into the balance with the opposite sign) —
+    // the list must never disagree with the detail page.
     getAll: `SELECT c.*,
-                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoice_amount,
-                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoices,
-                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0) as total_payment_amount,
-                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id), 0) as total_payments,
-                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id) as last_invoice_date,
-                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id) as last_payment_date,
-                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0)
-                     - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
+                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoice_amount,
+                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoices,
+                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payment_amount,
+                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payments,
+                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft') as last_invoice_date,
+                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment') as last_payment_date,
+                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0)
+                     - COALESCE((SELECT SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END)
+                                 FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
                   FROM customers c
                   ORDER BY c.full_name`,
     search: `SELECT c.*,
-                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoice_amount,
-                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoices,
-                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0) as total_payment_amount,
-                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id), 0) as total_payments,
-                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id) as last_invoice_date,
-                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id) as last_payment_date,
-                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0)
-                     - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
+                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoice_amount,
+                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoices,
+                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payment_amount,
+                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payments,
+                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft') as last_invoice_date,
+                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment') as last_payment_date,
+                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0)
+                     - COALESCE((SELECT SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END)
+                                 FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
                   FROM customers c
                   WHERE c.full_name LIKE ?
                   ORDER BY c.full_name
                   LIMIT 20`,
     getById: `SELECT * FROM customers WHERE id = ?`,
     getSummary: `SELECT c.*,
-                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoice_amount,
-                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id), 0) as total_invoices,
-                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0) as total_payment_amount,
-                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id), 0) as total_payments,
-                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id) as last_invoice_date,
-                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id) as last_payment_date,
-                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0)
-                     - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
+                    COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoice_amount,
+                    COALESCE((SELECT COUNT(*) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0) as total_invoices,
+                    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payment_amount,
+                    COALESCE((SELECT COUNT(*) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment'), 0) as total_payments,
+                    (SELECT MAX(invoice_date) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft') as last_invoice_date,
+                    (SELECT MAX(payment_date) FROM customer_payments WHERE customer_id = c.id AND transaction_type != 'adjustment') as last_payment_date,
+                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0)
+                     - COALESCE((SELECT SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END)
+                                 FROM customer_payments WHERE customer_id = c.id), 0)) as current_balance
                   FROM customers c
                   WHERE c.id = ?`,
     insert: `INSERT INTO customers (full_name, phone, address, notes) VALUES (?, ?, ?, ?)`,
     reports: {
       getSummary: `SELECT
                     (SELECT COUNT(*) FROM customers) as total_customers,
-                    (SELECT COALESCE(SUM(invoice_amount), 0) FROM sales_invoices) as total_invoice_value,
-                    (SELECT COALESCE(SUM(amount), 0) FROM customer_payments) as total_payment_value,
-                    ((SELECT COALESCE(SUM(invoice_amount), 0) FROM sales_invoices)
-                     - (SELECT COALESCE(SUM(amount), 0) FROM customer_payments)) as total_customer_debt,
-                    (SELECT CASE WHEN COUNT(*) = 0 THEN 0 ELSE AVG(invoice_amount) END FROM sales_invoices) as average_invoice_value`,
+                    (SELECT COALESCE(SUM(invoice_amount), 0) FROM sales_invoices WHERE status != 'Draft') as total_invoice_value,
+                    (SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE transaction_type != 'adjustment') as total_payment_value,
+                    ((SELECT COALESCE(SUM(invoice_amount), 0) FROM sales_invoices WHERE status != 'Draft')
+                     - (SELECT COALESCE(SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END), 0) FROM customer_payments)) as total_customer_debt,
+                    (SELECT CASE WHEN COUNT(*) = 0 THEN 0 ELSE AVG(invoice_amount) END FROM sales_invoices WHERE status != 'Draft') as average_invoice_value`,
       getLargestDebtors: `SELECT c.id, c.full_name,
-                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id), 0)
-                     - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = c.id), 0)) as balance
+                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = c.id AND status != 'Draft'), 0)
+                     - COALESCE((SELECT SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END)
+                                 FROM customer_payments WHERE customer_id = c.id), 0)) as balance
                   FROM customers c
                   ORDER BY balance DESC
                   LIMIT 10`,
@@ -386,17 +403,41 @@ const QUERIES = {
                    WHERE si.id = ? AND si.customer_id = ?`,
     getItemsByInvoice: `SELECT * FROM sales_invoice_items WHERE invoice_id = ?`,
     insert: `INSERT INTO sales_invoices
-                    (invoice_number, customer_id, invoice_date, invoice_amount, previous_balance, new_balance, notes)
-                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                    (invoice_number, customer_id, invoice_date, invoice_amount, previous_balance, new_balance, notes, status)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     updateInvoiceNumber: `UPDATE sales_invoices SET invoice_number = ? WHERE id = ?`,
     insertItem: `INSERT INTO sales_invoice_items
                         (invoice_id, product_name, unit, quantity, unit_price, line_total)
                       VALUES (?, ?, ?, ?, ?, ?)`,
+    updateItem: `UPDATE sales_invoice_items
+                    SET product_name = ?, unit = ?, quantity = ?, unit_price = ?, line_total = ?
+                  WHERE id = ?`,
+    deleteItem: `DELETE FROM sales_invoice_items WHERE id = ?`,
+    countItems: `SELECT COUNT(*) as count FROM sales_invoice_items WHERE invoice_id = ?`,
+    // Keeps invoice_amount permanently in sync with the items, same role as
+    // the purchase side's recalculateInvoiceTotal — called at the end of
+    // every draft item add/edit/delete.
+    recalculateTotal: `UPDATE sales_invoices
+                    SET invoice_amount = (SELECT COALESCE(SUM(line_total), 0) FROM sales_invoice_items WHERE invoice_id = ?)
+                  WHERE id = ?`,
+    updateNotes: `UPDATE sales_invoices SET notes = ? WHERE id = ?`,
+    approve: `UPDATE sales_invoices SET status = 'Final', previous_balance = ?, new_balance = ? WHERE id = ?`,
+    deleteInvoice: `DELETE FROM sales_invoices WHERE id = ?`,
+    deleteItemsByInvoice: `DELETE FROM sales_invoice_items WHERE invoice_id = ?`,
+    // Real payments subtract from balance as always. Adjustment rows add
+    // their (signed) amount instead — a positive adjustment increases what
+    // the customer owes, negative decreases it, same convention as the
+    // supplier side's adjustBalance. See customerService.adjustBalance.
+    // A Draft invoice has zero effect on the balance until approved — same
+    // principle as a Pending Review purchase invoice never touching
+    // accounts_payable.
     getCustomerBalance: `SELECT
-                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = ?), 0)
-                     - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE customer_id = ?), 0)) as balance`,
+                    (COALESCE((SELECT SUM(invoice_amount) FROM sales_invoices WHERE customer_id = ? AND status != 'Draft'), 0)
+                     - COALESCE((SELECT SUM(CASE WHEN transaction_type = 'adjustment' THEN -amount ELSE amount END)
+                                 FROM customer_payments WHERE customer_id = ?), 0)) as balance`,
     // UNION ALL of both ledger sources + a running-total window function —
     // nothing here is stored, the whole statement is regenerated on read.
+    // Drafts are excluded for the same reason as getCustomerBalance above.
     getStatement: `SELECT entry_type, entry_id, entry_date, reference, amount,
                     SUM(amount) OVER (
                       ORDER BY entry_date, entry_created_at, entry_type, entry_id
@@ -405,10 +446,12 @@ const QUERIES = {
                   FROM (
                     SELECT 'invoice' as entry_type, id as entry_id, invoice_date as entry_date, created_at as entry_created_at,
                            invoice_number as reference, invoice_amount as amount
-                    FROM sales_invoices WHERE customer_id = ?
+                    FROM sales_invoices WHERE customer_id = ? AND status != 'Draft'
                     UNION ALL
-                    SELECT 'payment' as entry_type, id as entry_id, payment_date as entry_date, created_at as entry_created_at,
-                           payment_method as reference, -amount as amount
+                    SELECT CASE WHEN transaction_type = 'adjustment' THEN 'adjustment' ELSE 'payment' END as entry_type,
+                           id as entry_id, payment_date as entry_date, created_at as entry_created_at,
+                           COALESCE(notes, payment_method) as reference,
+                           CASE WHEN transaction_type = 'adjustment' THEN amount ELSE -amount END as amount
                     FROM customer_payments WHERE customer_id = ?
                   )
                   ORDER BY entry_date, entry_created_at, entry_type, entry_id`
@@ -418,9 +461,13 @@ const QUERIES = {
   // Deliberately never tied to an invoice_id — payments reduce the
   // account balance as a whole, never a specific invoice.
   customerPayments: {
-    getByCustomer: `SELECT * FROM customer_payments WHERE customer_id = ? ORDER BY payment_date DESC, id DESC`,
+    // Real payments only — adjustments are corrections, not payments, and
+    // appear instead (clearly labeled) in the combined statement view.
+    getByCustomer: `SELECT * FROM customer_payments WHERE customer_id = ? AND transaction_type != 'adjustment' ORDER BY payment_date DESC, id DESC`,
     insert: `INSERT INTO customer_payments (customer_id, payment_date, amount, payment_method, notes)
-                  VALUES (?, ?, ?, ?, ?)`
+                  VALUES (?, ?, ?, ?, ?)`,
+    insertAdjustment: `INSERT INTO customer_payments (customer_id, payment_date, amount, notes, transaction_type)
+                  VALUES (?, ?, ?, ?, 'adjustment')`
   },
 
   // ─── EXPIRATION TRACKING ───

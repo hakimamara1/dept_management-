@@ -50,6 +50,41 @@ router.post('/', (req, res) => {
     }
 });
 
+// PATCH /api/suppliers/:id — edit contact/identity details. Never touches
+// current_balance (that only moves through the ledger). Renaming is safe for
+// history: invoices and ledger rows reference supplier_id, not the name.
+router.patch('/:id', (req, res) => {
+    try {
+        const supplierId = parseInt(req.params.id);
+        const existing = db.stmts.suppliers.getById.get(supplierId);
+        if (!existing) {
+            return res.status(404).json({ error: 'المورد غير موجود' });
+        }
+
+        const { name, phone, email, address, taxNumber, commercialRegister } = req.body;
+        const cleanName = name == null ? '' : name.toString().trim();
+        if (!cleanName) {
+            return res.status(400).json({ error: 'اسم المورد مطلوب' });
+        }
+
+        // Same case-insensitive rule as POST /, but a supplier may keep its own name.
+        const duplicate = db.stmts.getSupplierByName.get(cleanName);
+        if (duplicate && duplicate.id !== supplierId) {
+            return res.status(400).json({ error: 'مورد بنفس الاسم موجود مسبقاً' });
+        }
+
+        const orNull = (v) => (v == null || !v.toString().trim() ? null : v.toString().trim());
+        db.stmts.suppliers.update.run(
+            cleanName, orNull(phone), orNull(email), orNull(address),
+            orNull(taxNumber), orNull(commercialRegister), supplierId
+        );
+
+        res.json(db.stmts.suppliers.getById.get(supplierId));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
 // GET /api/suppliers/aging
 router.get('/aging', (req, res) => {
     try {
@@ -145,6 +180,42 @@ router.post('/:id/adjust', (req, res) => {
 
         const result = debtService.adjustBalance(supplierId, amount, reason || 'تسوية رصيد يدوية');
         res.json(result);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// DELETE /api/suppliers/:id — only for a supplier that was truly never
+// used. A nonzero balance blocks it outright; a zero balance from full
+// repayment does not, since purchase_invoices/supplier_transactions still
+// have no ON DELETE clause on supplier_id (foreign_keys=ON in database.js)
+// — deleting a supplier with real history would either throw a raw FK
+// error or (if it didn't) destroy invoice/payment provenance.
+router.delete('/:id', (req, res) => {
+    try {
+        const supplierId = parseInt(req.params.id);
+        const supplier = db.stmts.suppliers.getById.get(supplierId);
+        if (!supplier) {
+            return res.status(404).json({ error: 'المورد غير موجود' });
+        }
+
+        if (Number(supplier.current_balance) !== 0) {
+            return res.status(400).json({ error: 'لا يمكن حذف مورد رصيده ليس صفراً' });
+        }
+
+        const invoiceCount = db.prepare(
+            'SELECT COUNT(*) as count FROM purchase_invoices WHERE supplier_id = ?'
+        ).get(supplierId).count;
+        const transactionCount = db.prepare(
+            'SELECT COUNT(*) as count FROM supplier_transactions WHERE supplier_id = ?'
+        ).get(supplierId).count;
+
+        if (invoiceCount > 0 || transactionCount > 0) {
+            return res.status(400).json({ error: 'لا يمكن حذف مورد لديه فواتير أو حركات مسجلة' });
+        }
+
+        db.prepare('DELETE FROM suppliers WHERE id = ?').run(supplierId);
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

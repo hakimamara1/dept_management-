@@ -29,8 +29,10 @@ partway through (duplicate check, insert failure), nothing is committed.
 1. Reads each uploaded image into a `data:<mimeType>;base64,<...>` URI — a
    data URI, not a public file URL, because Replicate's servers can't reach
    this app's local dev server (`127.0.0.1`).
+   The model is `DEFAULT_MODEL` in `aiExtractionService.js`, or `REPLICATE_MODEL`
+   from `.env` when set. Replicate retires models (it answers 410 Gone).
 2. `aiExtractionService.extractInvoiceData([{ buffer, mimeType }])` makes one call,
-   `replicate.run("google/gemini-3.1-pro", { input: { prompt: EXTRACTION_PROMPT, images: dataUris } })`.
+   `replicate.run(model, { input: { prompt: EXTRACTION_PROMPT, images: dataUris } })`.
    All pages go in the same request so the model returns one invoice; the
    prompt tells it not to repeat rows visible in two overlapping photos.
    `EXTRACTION_PROMPT` is a fixed, detailed instruction set (see the
@@ -63,7 +65,7 @@ stores a stand-in and records an entry in `validation_errors`:
 |---|---|---|---|
 | Invoice number | `بدون-رقم-YYYYMMDD-N` | `NUMBER_MISSING` | Allowed — some handwritten invoices have none |
 | Date (or not a real date) | Today | `DATE_MISSING` | Blocked until a date is entered |
-| Supplier name | `supplier_id = NULL` | `SUPPLIER_MISSING` | Blocked until a supplier is chosen |
+| Supplier name | `ocr_supplier_name = NULL` | `SUPPLIER_MISSING` | Blocked until a supplier is chosen, like every scan (Phase 2) |
 | Product name | `صنف غير مقروء` | — | Blocked until matched, like any item; never learned as an alias |
 
 The user corrects number/date/supplier via `PATCH /:id/header`.
@@ -102,17 +104,17 @@ Dates arrive `DD/MM/YYYY` and are converted to SQLite's `YYYY-MM-DD` by
 ## Phase 1 — Validate (`validationService.js`)
 
 `validationService.validateInvoice(ocrJson)` returns `{ isValid, status, errors, warnings }`.
-`validationService.checkDuplicate(invoiceNumber, supplierName)` — if a match
-is found, the whole pipeline **throws immediately** (`Duplicate invoice: <id>`),
-rolling back the transaction. No partial invoice is ever created for a
-duplicate.
+`_requireUniqueNumber()` refuses a number already saved for a supplier with
+exactly the name on the paper: the pipeline **throws immediately** (naming the
+invoice and supplier) and nothing is saved. Any other spelling of the name is
+caught when the user picks the supplier.
 
-## Phase 2 — Match supplier (`supplierMatcher.js`)
+## Phase 2 — Supplier (always chosen by the user)
 
-`supplierMatcher.findOrCreateSupplier(ocrJson.supplier || {})` — fuzzy-
-matches against existing suppliers by name, or inserts a new one if nothing
-matches closely enough. Returns `{ supplier, ...matchInfo }`; `supplier.id`
-becomes the invoice's `supplier_id`.
+A scan never matches or creates a supplier, because a wrong match posts debt
+to the wrong account. The invoice is saved with `supplier_id = NULL` and the
+name on the paper in `ocr_supplier_name`, a hint shown in review. The user
+picks the supplier with `PATCH /:id/supplier`; approval is blocked until then.
 
 ## Phase 3 — Insert invoice header
 
@@ -227,8 +229,7 @@ the separate `PATCH /api/invoices/:id/notes` (works regardless of status,
 but is only meaningful post-approval since notes are also editable while
 still Pending Review through the normal item-adjacent form). See
 `business-rules.md` for the full "why" behind this immutability rule and
-the deliberately-deferred future "Invoice Correction" (adjustment-entry)
-workflow.
+how a wrong approved invoice is cancelled with opposite entries.
 
 ## Full flow diagram
 
@@ -236,7 +237,7 @@ workflow.
 POST /api/invoices/extract  (photo upload — the frontend path)
   │
   ▼
-aiExtractionService: 1–3 images → data URIs → replicate.run(gemini-3.1-pro) → JSON
+aiExtractionService: 1–3 images → data URIs → replicate.run(model) → JSON
   │
   ▼                                    POST /api/invoices/ocr
 processOcrResult(ocrJson) ◀────────────────────┘  (direct JSON — no UI, still callable)
@@ -245,7 +246,7 @@ processOcrResult(ocrJson) ◀─────────────────
 validate + duplicate-check ──(dup)──▶ throw, rollback
   │
   ▼
-match/create supplier
+use / create supplier, or leave empty if unsure
   │
   ▼
 insert purchase_invoices (status='Pending Review', always)

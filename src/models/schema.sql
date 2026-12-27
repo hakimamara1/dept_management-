@@ -52,14 +52,17 @@ CREATE TABLE IF NOT EXISTS purchase_invoices (
     previous_balance DECIMAL(15,2),
     invoice_amount DECIMAL(15,2) NOT NULL,  -- ALWAYS = SUM(purchase_invoice_items.total_price), kept live — see business-rules.md
     ocr_header_total DECIMAL(15,2),        -- raw OCR-extracted header total, reference/validation only — never used in business logic
+    ocr_supplier_name TEXT,                -- raw OCR-extracted supplier name, a hint shown on the review page only — never used to match/create a supplier (see business-rules.md)
     discount DECIMAL(15,2) DEFAULT 0,
     tax DECIMAL(15,2) DEFAULT 0,
     new_balance DECIMAL(15,2),
     payment_method TEXT,
     notes TEXT,
-    status TEXT DEFAULT 'Pending Review',  -- 'Pending Review', 'Approved', 'Rejected'
+    status TEXT DEFAULT 'Pending Review',  -- 'Pending Review', 'Approved', 'Cancelled', 'Rejected'
     validation_errors JSON,                  -- SQLite: TEXT storing JSON array
     approved_at DATETIME,                  -- set once, at the moment of approval — see invoiceProcessor.approveInvoice
+    cancelled_at DATETIME,                 -- set once, when an approved invoice is cancelled — see invoiceCancellation.js
+    cancel_reason TEXT,
     source TEXT DEFAULT 'ocr',             -- 'ocr' (pasted OCR JSON) or 'manual' (typed in from a handwritten invoice)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
@@ -200,7 +203,9 @@ CREATE TABLE IF NOT EXISTS customers (
 -- previous_balance/new_balance ARE stored here despite the "no stored
 -- balance" rule above — they are a historical fact on an immutable
 -- document (same pattern as purchase_invoices.previous_balance/new_balance),
--- not a live balance that could drift.
+-- not a live balance that could drift. While status='Draft' they are only a
+-- live preview (recomputed on every item edit) — approveInvoice is what
+-- locks them in for real. See business-rules.md / customerService.js.
 CREATE TABLE IF NOT EXISTS sales_invoices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     invoice_number TEXT NOT NULL UNIQUE,
@@ -210,6 +215,7 @@ CREATE TABLE IF NOT EXISTS sales_invoices (
     previous_balance DECIMAL(15,2) NOT NULL,
     new_balance DECIMAL(15,2) NOT NULL,
     notes TEXT,
+    status TEXT DEFAULT 'Final',   -- 'Draft' or 'Final' — see approveInvoice
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (customer_id) REFERENCES customers(id)
 );
@@ -236,6 +242,11 @@ CREATE TABLE IF NOT EXISTS customer_payments (
     amount DECIMAL(15,2) NOT NULL,
     payment_method TEXT,
     notes TEXT,
+    -- 'payment' (real payment, always positive, subtracts from balance) or
+    -- 'adjustment' (manual correction, signed, added to balance — positive
+    -- increases what the customer owes, negative decreases it). See
+    -- customerService.adjustBalance and business-rules.md.
+    transaction_type TEXT DEFAULT 'payment',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (customer_id) REFERENCES customers(id)
 );
@@ -279,6 +290,40 @@ CREATE TABLE IF NOT EXISTS business_profile (
     commercial_register TEXT,
     logo_path TEXT,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ═══════════════════════════════════════════════════════════════
+-- MOBILE ACCESS — the Android companion app talks to the desktop over the
+-- local network through a separate, token-guarded gateway (see
+-- services/mobileGatewayService.js). Only a hash of each phone's token is
+-- stored, so a database copy can never be replayed against the gateway.
+-- ═══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS mobile_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0       -- off until the owner turns it on
+);
+
+CREATE TABLE IF NOT EXISTS mobile_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,         -- SHA-256 hex of the bearer token
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at DATETIME,
+    last_ip TEXT,
+    revoked_at DATETIME                      -- set = token no longer accepted
+);
+
+-- Lets a retried money request (flaky Wi-Fi) replay the first response
+-- instead of recording a payment/approval twice. Pruned after 24 h.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    device_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (device_id, key)
 );
 
 -- Indexes for performance

@@ -1,11 +1,9 @@
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { CreateSupplierDialog } from '@modules/suppliers'
 import { Button } from '@shared/components/ui/button'
 import { Card, CardContent } from '@shared/components/ui/card'
 import { Input } from '@shared/components/ui/input'
 import { Label } from '@shared/components/ui/label'
-import { SupplierPicker, type PickedSupplier } from '@shared/components/SupplierPicker'
 import type { InvoiceReviewHeader, UpdateInvoiceHeaderInput } from '@shared/types/api'
 import { useUpdateInvoiceHeader } from '../hooks/useInvoiceMutations'
 
@@ -16,7 +14,7 @@ interface InvoiceHeaderEditorProps {
 }
 
 /**
- * Corrects number/date/supplier while Pending Review. A value the AI
+ * Corrects number/date while Pending Review. A value the AI
  * couldn't read starts empty instead of showing its stand-in, and only
  * fields the user actually filled in are sent — so saving a number can't
  * silently confirm a date nobody checked.
@@ -29,22 +27,18 @@ export function InvoiceHeaderEditor({ invoice, numberMissing, dateMissing }: Inv
   const savedDate = dateMissing ? '' : invoice.invoice_date
   const [number, setNumber] = useState(savedNumber)
   const [date, setDate] = useState(savedDate)
-  const [supplier, setSupplier] = useState<PickedSupplier | null>(
-    invoice.supplier_id != null ? { id: invoice.supplier_id, name: invoice.supplier_name ?? '' } : null
-  )
   const updateHeader = useUpdateInvoiceHeader(invoice.id)
 
   const changes: UpdateInvoiceHeaderInput = {}
   if (number.trim() && number.trim() !== savedNumber) changes.invoiceNumber = number.trim()
   if (date && date !== savedDate) changes.invoiceDate = date
-  if (supplier && supplier.id !== invoice.supplier_id) changes.supplierId = supplier.id
   const hasChanges = Object.keys(changes).length > 0
 
   return (
     <Card className="mb-6 print:hidden">
       <CardContent className="p-5">
         <div className="mb-3 text-sm font-medium">تصحيح بيانات الفاتورة</div>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid content-start gap-2">
             <Label htmlFor="header-number">رقم الفاتورة</Label>
             <Input
@@ -59,16 +53,6 @@ export function InvoiceHeaderEditor({ invoice, numberMissing, dateMissing }: Inv
             <Label htmlFor="header-date">تاريخ الفاتورة</Label>
             <Input id="header-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             {dateMissing && <FieldWarning>التاريخ مطلوب قبل الاعتماد</FieldWarning>}
-          </div>
-          <div className="grid content-start gap-2">
-            <Label>المورد</Label>
-            <SupplierPicker value={supplier} onChange={setSupplier} />
-            {invoice.supplier_id == null && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldWarning>المورد مطلوب قبل الاعتماد</FieldWarning>
-                <CreateSupplierDialog />
-              </div>
-            )}
           </div>
         </div>
         {hasChanges && (

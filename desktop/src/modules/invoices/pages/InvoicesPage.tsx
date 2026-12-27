@@ -111,7 +111,12 @@ export function InvoicesPage() {
     {
       id: 'status',
       header: 'الحالة',
-      cell: () => <Badge variant="success">معتمدة</Badge>
+      cell: ({ row }) =>
+        row.original.status === 'Cancelled' ? (
+          <Badge variant="destructive">ملغاة</Badge>
+        ) : (
+          <Badge variant="success">معتمدة</Badge>
+        )
     },
     {
       id: 'actions',

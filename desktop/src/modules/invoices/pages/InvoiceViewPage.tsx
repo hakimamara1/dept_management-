@@ -10,8 +10,11 @@ import { DataTableColumnHeader } from '@shared/components/data-table/DataTableCo
 import { LoadingState } from '@shared/components/LoadingState'
 import { ErrorState } from '@shared/components/ErrorState'
 import { formatCurrency, formatDate } from '@shared/lib/format'
-import type { InvoiceReviewItem } from '@shared/types/api'
+import type { InvoiceReviewItem, InvoiceStatus } from '@shared/types/api'
+import { CancelInvoiceDialog } from '../components/CancelInvoiceDialog'
 import { useInvoiceReview } from '../hooks/useInvoiceReview'
+
+const isPosted = (status: InvoiceStatus) => status === 'Approved' || status === 'Cancelled'
 
 const MATCH_BADGE: Record<string, { label: string; variant: 'success' | 'secondary' }> = {
   Matched: { label: 'مطابق تلقائياً', variant: 'success' },
@@ -20,10 +23,10 @@ const MATCH_BADGE: Record<string, { label: string; variant: 'success' | 'seconda
 }
 
 /**
- * Dedicated read-only page for an Approved invoice — a "printed legal
- * document" view, per the immutability rule in business-rules.md. No save,
- * edit, approve, reject, match, create, or delete control exists anywhere
- * here; this page only ever reads GET /:id/review, it never mutates.
+ * Dedicated read-only page for an Approved or Cancelled invoice — a "printed
+ * legal document" view, per the immutability rule in business-rules.md. The
+ * one action is cancelling the whole invoice, which posts opposite entries
+ * and never edits what is shown here.
  * Pending Review invoices are redirected to the editable /review page.
  */
 export function InvoiceViewPage() {
@@ -34,7 +37,7 @@ export function InvoiceViewPage() {
   const { data, isLoading, error, refetch } = useInvoiceReview(invoiceId)
 
   useEffect(() => {
-    if (data && data.invoice.status !== 'Approved') {
+    if (data && !isPosted(data.invoice.status)) {
       navigate(`/invoices/${invoiceId}/review`, { replace: true })
     }
   }, [data, invoiceId, navigate])
@@ -43,11 +46,12 @@ export function InvoiceViewPage() {
   if (error || !data) {
     return <ErrorState message={error?.message ?? 'الفاتورة غير موجودة'} onRetry={() => refetch()} />
   }
-  if (data.invoice.status !== 'Approved') {
+  if (!isPosted(data.invoice.status)) {
     return <LoadingState rows={6} />
   }
 
   const { invoice, items } = data
+  const isCancelled = invoice.status === 'Cancelled'
 
   const subtotal = items.reduce((sum, item) => sum + Number(item.total_price), 0)
   const matchedExisting = items.filter((i) => i.match_status === 'Matched' || i.match_status === 'UserSelected').length
@@ -117,6 +121,15 @@ export function InvoiceViewPage() {
         الفواتير
       </Button>
 
+      {isCancelled && (
+        <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm">
+          <div className="font-medium text-destructive">
+            فاتورة ملغاة{invoice.cancelled_at ? ` بتاريخ ${formatDate(invoice.cancelled_at)}` : ''} — لا تُحسب في الدين ولا في المخزون
+          </div>
+          <div className="mt-1 text-muted-foreground">السبب: {invoice.cancel_reason}</div>
+        </div>
+      )}
+
       {/* Invoice Header */}
       <Card className="mb-6">
         <CardContent className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4">
@@ -140,7 +153,7 @@ export function InvoiceViewPage() {
           </div>
           <div>
             <div className="text-xs text-muted-foreground">الحالة</div>
-            <Badge variant="success">معتمدة</Badge>
+            <Badge variant={isCancelled ? 'destructive' : 'success'}>{isCancelled ? 'ملغاة' : 'معتمدة'}</Badge>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">المبلغ الإجمالي</div>
@@ -227,8 +240,9 @@ export function InvoiceViewPage() {
         </CardContent>
       </Card>
 
-      {/* Footer Actions — view/print only, nothing that mutates */}
+      {/* Footer Actions */}
       <div className="mt-6 flex justify-end gap-2 print:hidden">
+        {!isCancelled && <CancelInvoiceDialog invoiceId={invoiceId} />}
         <Button type="button" variant="ghost" onClick={() => navigate('/invoices')}>
           رجوع
         </Button>

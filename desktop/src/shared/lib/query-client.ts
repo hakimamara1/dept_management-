@@ -20,10 +20,16 @@ export const queryClient = new QueryClient({
  */
 export const queryKeys = {
   dashboard: {
-    stats: ['dashboard', 'stats'] as const,
-    purchaseTrend: ['dashboard', 'purchase-trend'] as const
+    kpis: (range: string, from?: string, to?: string) => ['dashboard', 'kpis', range, from, to] as const,
+    debtEvolution: (range: string, from?: string, to?: string) => ['dashboard', 'debt-evolution', range, from, to] as const,
+    debtBySupplier: ['dashboard', 'debt-by-supplier'] as const,
+    purchases: (range: string, from?: string, to?: string) => ['dashboard', 'purchases', range, from, to] as const,
+    priceChanges: (range: string, from?: string, to?: string) => ['dashboard', 'price-changes', range, from, to] as const,
+    outstandingDebts: ['dashboard', 'outstanding-debts'] as const,
+    activity: ['dashboard', 'activity'] as const
   },
   products: {
+    all: (query: string, sort: string) => ['products', 'all', query, sort] as const,
     search: (query: string) => ['products', 'search', query] as const,
     priceHistory: (productId: number) => ['products', 'price-history', productId] as const
   },
@@ -46,13 +52,21 @@ export const queryKeys = {
     detail: (id: number) => ['purchase-orders', 'detail', id] as const
   },
   payments: {
-    list: ['payments', 'list'] as const
+    /** Prefix of every payments query — invalidate this after recording a payment. */
+    all: ['payments'] as const,
+    list: (filters: unknown) => ['payments', 'list', filters] as const,
+    analytics: (filters: unknown) => ['payments', 'analytics', filters] as const
+  },
+  mobile: {
+    status: ['mobile', 'status'] as const,
+    devices: ['mobile', 'devices'] as const
   },
   reports: {
     trialBalance: ['reports', 'trial-balance'] as const,
     balanceSheet: ['reports', 'balance-sheet'] as const,
     profitLoss: ['reports', 'profit-loss'] as const,
-    verify: ['reports', 'verify'] as const
+    verify: ['reports', 'verify'] as const,
+    debtAnalysis: (filters: unknown) => ['reports', 'debt-analysis', filters] as const
   },
   customers: {
     list: (query: string) => ['customers', 'list', query] as const,

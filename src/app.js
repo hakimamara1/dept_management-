@@ -12,9 +12,11 @@ if (!fs.existsSync(ENV_PATH)) {
     fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true });
     fs.writeFileSync(
         ENV_PATH,
-        '# Replicate API token — used for AI invoice-photo extraction (google/gemini-3.1-pro).\n' +
+        '# Replicate API token — used for AI invoice-photo extraction.\n' +
         '# Get yours at https://replicate.com/account/api-tokens\n' +
-        'REPLICATE_API_TOKEN=\n'
+        'REPLICATE_API_TOKEN=\n' +
+        '# Optional: use another Replicate model if the default one is retired.\n' +
+        '# REPLICATE_MODEL=\n'
     );
 }
 
@@ -26,6 +28,8 @@ if (!fs.existsSync(ENV_PATH)) {
 require('dotenv').config({ path: ENV_PATH });
 const express = require('express');
 const cors = require('cors');
+const db = require('./config/database');
+const mobileGateway = require('./services/mobileGatewayService');
 
 BigInt.prototype.toJSON = function () {
     return Number(this);
@@ -48,11 +52,14 @@ app.use('/api/suppliers', require('./routes/suppliers'));
 app.use('/api/stock', require('./routes/stock'));
 app.use('/api/accounting', require('./routes/accounting'));
 app.use('/api/analytics', require('./routes/analytics'));
+app.use('/api/dashboard', require('./routes/dashboardAnalytics'));
+app.use('/api/reports', require('./routes/debtAnalysis'));
 app.use('/api/purchase-orders', require('./routes/purchaseOrders'));
 app.use('/api/payments', require('./routes/payments'));
 app.use('/api/customers', require('./routes/customers'));
 app.use('/api/expiration-batches', require('./routes/expirationBatches'));
 app.use('/api/settings', require('./routes/settings'));
+app.use('/api/mobile', require('./routes/mobile'));
 
 
 // Health check
@@ -67,6 +74,51 @@ app.use((err, req, res, next) => {
 });
 
 
-app.listen(3000, () => {
-    console.log('Server started on port 3000');
+// Electron already passes PORT=3000; honoring it lets a dev/test copy run
+// alongside another instance without a code change.
+const PORT = Number(process.env.PORT) || 3000;
+const server = app.listen(PORT, '127.0.0.1', () => {
+    console.log(`Server started on port ${PORT}`);
 });
+
+// Optional second listener for the Android companion app (off until the owner
+// enables it in Settings). The loopback server above is not affected by it.
+mobileGateway.init(app);
+
+// Electron's stopBackend() sends SIGTERM to this process on quit. Node has
+// no default handler for that signal — without one registered here, the
+// process is torn down immediately by the OS and none of our JS ever runs,
+// so db.close()/checkpoint never happen and recent writes are stranded in
+// invoices.db-wal indefinitely. SIGINT is handled the same way for Ctrl+C
+// during `node src/app.js` in dev.
+let shuttingDown = false;
+function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] received ${signal}, shutting down gracefully...`);
+
+    // Stop accepting new connections first, then checkpoint+close once
+    // in-flight requests have finished — closing the DB out from under a
+    // request that's still mid-query would surface as a 500, not a clean
+    // shutdown.
+    mobileGateway.stop().catch(() => {});
+    server.close(() => {
+        db.checkpointAndClose();
+        console.log('[server] database checkpointed and closed');
+        process.exit(0);
+    });
+
+    // A stuck request (or a client that opened a connection and never sent
+    // a body) can keep server.close()'s callback from ever firing. Force
+    // the same checkpoint+close after a bounded wait rather than hanging
+    // forever and having Electron/the OS eventually SIGKILL us with the WAL
+    // never checkpointed at all.
+    setTimeout(() => {
+        console.error('[server] shutdown timed out, forcing exit');
+        db.checkpointAndClose();
+        process.exit(1);
+    }, 5000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

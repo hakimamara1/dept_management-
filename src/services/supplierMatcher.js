@@ -1,19 +1,12 @@
 // services/supplierMatcher.js
 const db = require('../config/database');
 const { normalizeArabic } = require('../utils/arabicNormalizer');
-const { cleanText } = require('../utils/ocrFields');
 
 const findOrCreateSupplier = (supplierData) => {
-    // No name on the paper: leave it for the user to choose. An empty name
-    // must never reach the fuzzy step — "".includes() matches every supplier.
-    const name = cleanText(supplierData.name);
-    if (!name) {
-        return { supplier: null, action: 'missing', confidence: 0 };
-    }
-    const normalizedName = normalizeArabic(name);
+    const normalizedName = normalizeArabic(supplierData.name);
 
     // 1. Exact match (case-insensitive)
-    let supplier = db.stmts.getSupplierByName.get(name);
+    let supplier = db.stmts.getSupplierByName.get(supplierData.name);
     if (supplier) {
         return { supplier, action: 'found', confidence: 1.0 };
     }
@@ -24,9 +17,7 @@ const findOrCreateSupplier = (supplierData) => {
     let bestScore = 0;
 
     for (const s of allSuppliers) {
-        const candidateName = normalizeArabic(s.name);
-        if (!normalizedName || !candidateName) continue;
-        const score = calculateSimilarity(normalizedName, candidateName);
+        const score = calculateSimilarity(normalizedName, normalizeArabic(s.name));
         if (score > bestScore && score > 0.85) {
             bestScore = score;
             bestMatch = s;
@@ -40,7 +31,7 @@ const findOrCreateSupplier = (supplierData) => {
 
     // 3. Create new
     const result = db.stmts.insertSupplier.run(
-        name,
+        supplierData.name,
         supplierData.phone || null,
         supplierData.email || null,
         supplierData.address || null,

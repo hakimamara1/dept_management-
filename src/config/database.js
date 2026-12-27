@@ -33,6 +33,7 @@ class DatabaseManager {
         this.runMigrations();
         this.initIndexes();
         this.initStatements();
+        console.log("Database:", dbPath);
     }
 
     /**
@@ -76,9 +77,15 @@ class DatabaseManager {
         this._addColumnIfMissing('purchase_invoices', 'ocr_header_total', 'DECIMAL(15,2)');
         this._addColumnIfMissing('products', 'default_sale_price', 'DECIMAL(10,2)');
         this._addColumnIfMissing('purchase_invoices', 'source', "TEXT DEFAULT 'ocr'");
+        this._addColumnIfMissing('purchase_invoices', 'ocr_supplier_name', 'TEXT');
+        this._addColumnIfMissing('customer_payments', 'transaction_type', "TEXT DEFAULT 'payment'");
+        this._addColumnIfMissing('sales_invoices', 'status', "TEXT DEFAULT 'Final'");
+        this._addColumnIfMissing('purchase_invoices', 'cancelled_at', 'DATETIME');
+        this._addColumnIfMissing('purchase_invoices', 'cancel_reason', 'TEXT');
 
         // Seed the settings singleton row once — GET never has to special-case "no row yet".
         this.db.prepare('INSERT OR IGNORE INTO business_profile (id) VALUES (1)').run();
+        this.db.prepare('INSERT OR IGNORE INTO mobile_settings (id) VALUES (1)').run();
     }
 
     _addColumnIfMissing(table, column, definition) {
@@ -156,6 +163,14 @@ class DatabaseManager {
                 insert: this.db.prepare(QUERIES.salesInvoices.insert),
                 updateInvoiceNumber: this.db.prepare(QUERIES.salesInvoices.updateInvoiceNumber),
                 insertItem: this.db.prepare(QUERIES.salesInvoices.insertItem),
+                updateItem: this.db.prepare(QUERIES.salesInvoices.updateItem),
+                deleteItem: this.db.prepare(QUERIES.salesInvoices.deleteItem),
+                countItems: this.db.prepare(QUERIES.salesInvoices.countItems),
+                recalculateTotal: this.db.prepare(QUERIES.salesInvoices.recalculateTotal),
+                updateNotes: this.db.prepare(QUERIES.salesInvoices.updateNotes),
+                approve: this.db.prepare(QUERIES.salesInvoices.approve),
+                deleteInvoice: this.db.prepare(QUERIES.salesInvoices.deleteInvoice),
+                deleteItemsByInvoice: this.db.prepare(QUERIES.salesInvoices.deleteItemsByInvoice),
                 getCustomerBalance: this.db.prepare(QUERIES.salesInvoices.getCustomerBalance),
                 getStatement: this.db.prepare(QUERIES.salesInvoices.getStatement)
             },
@@ -163,7 +178,8 @@ class DatabaseManager {
             // Customer Payments
             customerPayments: {
                 getByCustomer: this.db.prepare(QUERIES.customerPayments.getByCustomer),
-                insert: this.db.prepare(QUERIES.customerPayments.insert)
+                insert: this.db.prepare(QUERIES.customerPayments.insert),
+                insertAdjustment: this.db.prepare(QUERIES.customerPayments.insertAdjustment)
             },
 
             // Suppliers
@@ -173,6 +189,7 @@ class DatabaseManager {
                 getAll: this.db.prepare(QUERIES.suppliers.getAll),
                 insert: this.db.prepare(QUERIES.suppliers.insert),
                 updateBalance: this.db.prepare(QUERIES.suppliers.updateBalance),
+                update: this.db.prepare(QUERIES.suppliers.update),
                 search: this.db.prepare(QUERIES.suppliers.search)
             },
 
@@ -239,8 +256,8 @@ class DatabaseManager {
                 `INSERT INTO purchase_invoices
                  (invoice_number, invoice_date, invoice_time, supplier_id, currency,
                   previous_balance, invoice_amount, ocr_header_total, discount, tax, new_balance,
-                  payment_method, notes, status, validation_errors, source)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                  payment_method, notes, status, validation_errors, source, ocr_supplier_name)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             ),
             insertInvoiceItem: this.db.prepare(
                 `INSERT INTO purchase_invoice_items
@@ -397,6 +414,34 @@ class DatabaseManager {
 
     close() {
         this.db.close();
+    }
+
+    // Graceful-shutdown path only. A plain close() does not force a
+    // checkpoint — WAL frames stay in invoices.db-wal until SQLite's default
+    // passive autocheckpoint (every ~1000 pages) happens to run, which never
+    // truncates the WAL file back down. TRUNCATE both merges every WAL frame
+    // into the main file AND shrinks the WAL to 0 bytes, so invoices.db alone
+    // is a complete, restorable snapshot the moment this returns.
+    checkpointAndClose() {
+        try {
+            this.db.pragma('wal_checkpoint(TRUNCATE)');
+        } catch (err) {
+            // Still close even if the checkpoint itself fails (e.g. another
+            // connection briefly holds a read lock) — an unmerged WAL is
+            // recoverable on next open; a connection left dangling is worse.
+            console.error('[database] WAL checkpoint before close failed:', err.message);
+        }
+        this.db.close();
+    }
+
+    // SQLite's online backup API (sqlite3_backup_*) — takes a consistent
+    // snapshot of a live database regardless of WAL state or concurrent
+    // writers, without blocking them. This is the correct primitive for "back
+    // up while the app might still be running," as opposed to checkpoint +
+    // raw file copy, which is only safe when nothing else can write during
+    // the gap between the two steps.
+    backupTo(destPath) {
+        return this.db.backup(destPath);
     }
 
     // For routes that need raw access

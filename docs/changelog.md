@@ -478,14 +478,33 @@ bound to port 3000, so the renderer showed "Unable to reach server."
 ## Phase 19 — Photo import: missing values no longer fail, 1–3 photos per invoice
 
 - **Bug**: when the AI returned `null` for the invoice number (or date, or a
-  product name), the `NOT NULL` column rejected the whole import. A missing
-  supplier name was worse: it fuzzy-matched an existing supplier. All are now
+  product name), the `NOT NULL` column rejected the whole import. They are now
   saved with a stand-in and corrected in review — see `import-flow.md`.
 - Added `PATCH /api/invoices/:id/header` and `InvoiceHeaderEditor.tsx`.
 - `POST /extract` takes 1–3 photos of one invoice, sent to the AI together.
-- Duplicates are checked by supplier id after matching, with a readable message.
+- Duplicates are checked by supplier id when the supplier is picked, with a readable message.
 - Failed imports delete their uploaded files; the debug logging and the
   `debug-upload.jpg` copy are gone.
 - **Bug**: the page's Content-Security-Policy blocked every invoice photo
   (`img-src` lacked the backend origin), so the review gallery never showed them.
 - Added `npm test` (`test/invoice-extract.test.js`).
+- The phone app can correct the number and date too.
+
+## Phase 20 — Cancel an approved invoice; warn about possible duplicates
+
+- **Why**: a number misread by one digit let the same paper be approved twice,
+  counting its stock and debt twice, with no way to undo it.
+- `invoiceCancellation.js`, `GET /:id/cancel-preview`, `POST /:id/cancel` and
+  `CancelInvoiceDialog.tsx` — see business-rules.md.
+- Desktop and phone review warn when supplier, date and total match another
+  invoice.
+- New columns `purchase_invoices.cancelled_at` and `cancel_reason`.
+- Added `test/invoice-cancel.test.js`.
+
+## Phase 21 — Replace the retired AI model
+
+- **Why**: Replicate removed `google/gemini-3.1-pro` in December 2026 (410
+  Gone), so every photo import failed, on the desktop and the phone.
+- The default is now `google/gemini-3-pro` with
+  `thinking_level: high`. `REPLICATE_MODEL` in `.env`
+  replaces it without a new installer, and a retired model gives a clear message.

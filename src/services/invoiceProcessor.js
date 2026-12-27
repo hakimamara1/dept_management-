@@ -26,7 +26,6 @@ const path = require('path');
 const db = require('../config/database');
 const { UPLOADS_DIR } = require('../config/paths');
 const productMatcher = require('./productMatcher');
-const supplierMatcher = require('./supplierMatcher');
 const validationService = require('./validationService');
 const { normalizeArabic } = require('../utils/arabicNormalizer');
 const { parseNumber } = require('../utils/parseNumber');
@@ -59,12 +58,21 @@ class InvoiceProcessor {
             // ── Phase 2: Validate ──
             const validation = validationService.validateInvoice(ocrJson);
 
-            // ── Phase 3: Match Supplier ──
-            const supplierResult = supplierMatcher.findOrCreateSupplier(ocrJson.supplier || {});
-            const supplierId = supplierResult.supplier?.id ?? null;
+            // ── Phase 3: Supplier — always requires manual confirmation ──
+            // No automatic matching or creation here (see business-rules.md):
+            // an OCR misread supplier name used to silently create a
+            // duplicate supplier record. The invoice lands with no supplier
+            // set; the raw extracted name is kept only as a hint for the
+            // user on the review page (updateInvoiceSupplier), and
+            // approveInvoice refuses to post until a real supplier is picked.
+            const supplierId = null;
+            const ocrSupplierName = cleanText(ocrJson.supplier?.name);
 
+            // The exact name is enough to refuse the same paper early; any
+            // other spelling is caught when the supplier is picked.
             const invoiceNumber = cleanText(ocrJson.invoice_number) || this._nextTemporaryNumber();
-            this._requireUniqueNumber(invoiceNumber, supplierId);
+            const sameName = ocrSupplierName && db.stmts.suppliers.getByName.get(ocrSupplierName);
+            if (sameName) this._requireUniqueNumber(invoiceNumber, sameName.id);
 
             // Sanitize every OCR-supplied numeric field up front. OCR
             // extraction sometimes returns a formatted string ("99,220.00")
@@ -113,7 +121,8 @@ class InvoiceProcessor {
                 cleanText(ocrJson.notes),
                 'Pending Review',
                 JSON.stringify(validation.errors),
-                'ocr'
+                'ocr',
+                ocrSupplierName
             );
 
             const invoiceId = invoiceResult.lastInsertRowid;
@@ -158,7 +167,6 @@ class InvoiceProcessor {
             return {
                 invoiceId,
                 status: 'Pending Review',
-                supplier: supplierResult,
                 pendingItems,
                 validationErrors: validation.errors,
                 validationWarnings: validation.warnings
@@ -214,7 +222,8 @@ class InvoiceProcessor {
                     notes || null,
                     'Pending Review',
                     '[]',
-                    'manual'
+                    'manual',
+                    null // ocr_supplier_name — not applicable, supplier is already picked directly
                 );
             } catch (err) {
                 if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint failed/.test(err.message)) {
@@ -422,7 +431,7 @@ class InvoiceProcessor {
     updateInvoiceHeader(invoiceId, { invoiceNumber, invoiceDate, supplierId } = {}) {
         const transaction = db.transaction(() => {
             const invoice = this._requirePendingInvoice(invoiceId);
-            const next = { number: invoice.invoice_number, date: invoice.invoice_date, supplierId: invoice.supplier_id };
+            const next = { number: invoice.invoice_number, date: invoice.invoice_date, supplierId: this._existingSupplierId(invoice.supplier_id) };
             const corrected = [];
 
             if (invoiceNumber !== undefined) {
@@ -436,9 +445,8 @@ class InvoiceProcessor {
                 corrected.push('invoice_date');
             }
             if (supplierId !== undefined) {
-                const supplier = db.prepare('SELECT id FROM suppliers WHERE id = ?').get(Number(supplierId));
-                if (!supplier) throw new Error('المورد غير موجود');
-                next.supplierId = supplier.id;
+                next.supplierId = this._existingSupplierId(Number(supplierId));
+                if (!next.supplierId) throw new Error('المورد غير موجود');
                 corrected.push('supplier.name');
             }
 
@@ -450,6 +458,12 @@ class InvoiceProcessor {
         });
 
         return transaction();
+    }
+
+    // Null for an invoice with no supplier, or whose supplier was since
+    // deleted from the database.
+    _existingSupplierId(supplierId) {
+        return db.prepare('SELECT id FROM suppliers WHERE id = ?').get(supplierId)?.id ?? null;
     }
 
     _validationErrors(invoice) {
@@ -594,6 +608,17 @@ class InvoiceProcessor {
         return { success: true };
     }
 
+    // Picks the real supplier for an OCR-scanned invoice — these always
+    // land with supplier_id NULL (see processOcrResult) since automatic
+    // matching/creation was removed; this is the one place that fills it
+    // in, from an explicit user choice on the review page.
+    updateInvoiceSupplier(invoiceId, supplierId) {
+        if (!supplierId) {
+            throw new Error('المورد مطلوب');
+        }
+        return this.updateInvoiceHeader(invoiceId, { supplierId });
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // STEP 3: Approve Invoice — the one and only posting step. Requires
     // every item to already carry a real product_id (fully matched via the
@@ -604,8 +629,8 @@ class InvoiceProcessor {
         const transaction = db.transaction(() => {
             const invoice = this._requirePendingInvoice(invoiceId);
 
-            if (!invoice.supplier_id) {
-                throw new Error('لا يمكن اعتماد الفاتورة — اختر المورد أولاً');
+            if (!this._existingSupplierId(invoice.supplier_id)) {
+                throw new Error('لا يمكن اعتماد الفاتورة — لم يتم تحديد المورد');
             }
             if (this._validationErrors(invoice).some((e) => e.code === 'DATE_MISSING')) {
                 throw new Error('لا يمكن اعتماد الفاتورة — أدخل تاريخ الفاتورة أولاً');

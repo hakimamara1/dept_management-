@@ -13,6 +13,8 @@ process.env.REPLICATE_API_TOKEN = 'test';
 
 let aiAnswer; // what the fake model returns
 let sentImages; // the images it received
+let usedModel;
+let replicateError; // when set, the call fails with it
 const replicatePath = require.resolve('replicate');
 require.cache[replicatePath] = {
     id: replicatePath,
@@ -20,7 +22,9 @@ require.cache[replicatePath] = {
     loaded: true,
     exports: class {
         async run(model, { input }) {
+            usedModel = model;
             sentImages = input.images;
+            if (replicateError) throw replicateError;
             return typeof aiAnswer === 'string' ? aiAnswer : JSON.stringify(aiAnswer);
         }
     }
@@ -43,7 +47,7 @@ before(async () => {
     productId = db.prepare("INSERT INTO products (name, unit) VALUES ('زيت الزيتون', 'piece')").run().lastInsertRowid;
 });
 
-beforeEach(() => { sentImages = null; });
+beforeEach(() => { sentImages = null; replicateError = null; delete process.env.REPLICATE_MODEL; });
 
 after(() => {
     server.close();
@@ -81,9 +85,11 @@ async function call(method, url, body) {
     return { status: res.status, body: await res.json() };
 }
 
-async function uploadAndReview(answer, photos) {
+// Scans never choose a supplier; `pick` does what the user does in review.
+async function uploadAndReview(answer, photos, pick = true) {
     const { status, body } = await upload(answer, photos);
     assert.equal(status, 200, body.error);
+    if (pick) assert.equal((await call('PATCH', `/${body.invoiceId}/supplier`, { supplierId })).status, 200);
     return (await call('GET', `/${body.invoiceId}/review`)).body;
 }
 
@@ -141,7 +147,8 @@ test('date formats', async () => {
 
 test('missing supplier is left empty, listed, and must be chosen', async () => {
     for (const supplier of [null, { name: null }, { name: '' }]) {
-        const { invoice: inv } = await uploadAndReview(invoice({ supplier }));
+        const { invoice: inv } = await uploadAndReview(invoice({ supplier }), 1, false);
+        assert.deepEqual(codes(inv), ['SUPPLIER_MISSING']);
         assert.equal(inv.supplier_id, null);
         const pending = (await call('GET', '/pending')).body;
         assert.ok(pending.some((p) => p.id === inv.id));
@@ -159,8 +166,39 @@ test('a number where text is expected is accepted', async () => {
         items: [{ product_name: 123, quantity: '1,000', unit_price: 5 }]
     }));
     assert.equal(inv.invoice_number, '555');
-    assert.equal(inv.supplier_name, '777');
+    assert.equal(inv.ocr_supplier_name, '777');
     assert.equal(inv.invoice_amount, 5000);
+});
+
+test('supplier is never guessed or created, and a duplicate is caught when picked', async () => {
+    const suppliers = () => db.prepare('SELECT COUNT(*) AS n FROM suppliers').get().n;
+    const before = suppliers();
+    const { invoice: known } = await uploadAndReview(invoice({ invoice_number: 'S-1' }), 1, false);
+    assert.equal(known.supplier_id, null);
+    assert.equal(known.ocr_supplier_name, 'مورد الاختبار');
+    assert.equal((await call('POST', `/${known.id}/approve`)).status, 400);
+    assert.equal((await call('PATCH', `/${known.id}/supplier`, { supplierId })).status, 200);
+
+    const { invoice: other } = await uploadAndReview(invoice({ invoice_number: 'S-1', supplier: { name: 'مورد الأختبار' } }), 1, false);
+    const picked = await call('PATCH', `/${other.id}/supplier`, { supplierId });
+    assert.equal(picked.status, 400);
+    assert.match(picked.body.error, /S-1.*موجودة مسبقاً/);
+    assert.equal(suppliers(), before);
+});
+
+test('invoice whose supplier was deleted can be repaired', async () => {
+    const { invoice: inv } = await uploadAndReview(invoice());
+    const doomed = db.prepare("INSERT INTO suppliers (name) VALUES ('للحذف')").run().lastInsertRowid;
+    await call('PATCH', `/${inv.id}/supplier`, { supplierId: doomed });
+    db.pragma('foreign_keys = OFF');
+    db.prepare('DELETE FROM suppliers WHERE id = ?').run(doomed);
+    db.pragma('foreign_keys = ON');
+
+    assert.equal((await call('GET', `/${inv.id}/review`)).body.invoice.supplier_id, null);
+    assert.equal((await call('POST', `/${inv.id}/approve`)).status, 400);
+    assert.equal((await call('PATCH', `/${inv.id}/header`, { invoiceNumber: 'FIXED' })).status, 200);
+    assert.equal((await call('PATCH', `/${inv.id}/header`, { supplierId })).status, 200);
+    assert.equal((await call('POST', `/${inv.id}/approve`)).status, 200);
 });
 
 test('unreadable product name is never learned as an alias', async () => {
@@ -239,4 +277,22 @@ test('unusable AI answers save nothing', async () => {
     }
     assert.equal(countInvoices(), invoices);
     assert.equal(countFiles(), files);
+});
+
+test('the AI model can be replaced from .env', async () => {
+    await upload(invoice());
+    assert.equal(usedModel, 'google/gemini-3-pro');
+    process.env.REPLICATE_MODEL = ' google/another-model ';
+    await upload(invoice());
+    assert.equal(usedModel, 'google/another-model');
+});
+
+test('a retired model gives a message that says what to do, and saves nothing', async () => {
+    const count = () => db.prepare('SELECT COUNT(*) FROM purchase_invoices').pluck().get();
+    const before = count();
+    replicateError = Object.assign(new Error('410 Gone'), { response: { status: 410 } });
+    const res = await upload(invoice());
+    assert.ok(res.status >= 400);
+    assert.match(res.body.error, /REPLICATE_MODEL/);
+    assert.equal(count(), before);
 });

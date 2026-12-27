@@ -53,6 +53,22 @@ export interface PriceHistoryResponse {
   stats: PriceHistoryStats | null
 }
 
+// GET /api/products/:id/sales-price-history — what the product actually sold for. Sales lines are
+// free text, so they are attributed to a product by name (approximate); Final invoices only.
+export interface SalesPriceHistoryPoint {
+  date: string
+  price: number
+  quantity: number
+  customer: string | null
+  invoiceNumber: string
+}
+
+export interface SalesPriceHistoryResponse {
+  product: { id: number; name: string; unit: string | null }
+  points: SalesPriceHistoryPoint[]
+  stats: PriceHistoryStats | null
+}
+
 export interface DashboardStats {
   pending_invoices: number
   approved_invoices: number
@@ -110,6 +126,18 @@ export interface Supplier {
   commercial_register: string | null
   current_balance: number
   created_at: string
+  /** Approved invoices only — present on list/search responses. */
+  invoice_count?: number
+  last_invoice_date?: string | null
+}
+
+export interface UpdateSupplierInput {
+  name: string
+  phone?: string
+  email?: string
+  address?: string
+  taxNumber?: string
+  commercialRegister?: string
 }
 
 export type SupplierTransactionType = 'invoice' | 'payment' | 'adjustment'
@@ -143,7 +171,7 @@ export interface AdjustBalanceInput {
 }
 
 // ── Invoices ──────────────────────────────────────────────
-export type InvoiceStatus = 'Pending Review' | 'Approved' | 'Rejected'
+export type InvoiceStatus = 'Pending Review' | 'Approved' | 'Cancelled' | 'Rejected'
 export type ItemMatchStatus = 'Pending' | 'Matched' | 'NewProduct' | 'UserSelected'
 
 export interface ApprovedInvoice {
@@ -165,9 +193,12 @@ export interface InvoiceReviewHeader {
   id: number
   invoice_number: string
   invoice_date: string
-  // supplier fields are null only while Pending Review, when the AI couldn't read one
+  // Scanned invoices always start with no supplier set — the AI-extracted
+  // name (ocr_supplier_name) is a hint only; the user must pick a real
+  // supplier via SupplierPicker before the invoice can be approved.
   supplier_id: number | null
   supplier_name: string | null
+  ocr_supplier_name: string | null
   current_balance: number | null
   currency: string
   previous_balance: number | null
@@ -180,6 +211,8 @@ export interface InvoiceReviewHeader {
   validation_errors: string | null
   notes: string | null
   approved_at: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
   // 'ocr' (pasted OCR JSON) or 'manual' (typed in from a handwritten invoice)
   source: 'ocr' | 'manual'
 }
@@ -213,6 +246,20 @@ export interface InvoiceReviewResponse {
   invoice: InvoiceReviewHeader
   items: InvoiceReviewItem[]
   attachments: InvoiceAttachment[]
+  // Same supplier, date and total under another number — likely the same paper
+  similarInvoices: { id: number; invoice_number: string; status: InvoiceStatus }[]
+}
+
+export interface InvoiceCancelPreview {
+  invoiceNumber: string
+  supplierName: string
+  amount: number
+  debtBefore: number
+  debtAfter: number
+  productCount: number
+  insufficientStock: { name: string; quantity: number; stock: number }[]
+  debtAdjustments: { amount: number; description: string | null; created_at: string }[]
+  stockAdjustments: string[]
 }
 
 // Only meaningful while the invoice is still Pending Review — the backend
@@ -400,6 +447,8 @@ export interface CreateCustomerInput {
   notes?: string
 }
 
+export type SalesInvoiceStatus = 'Draft' | 'Final'
+
 export interface SalesInvoiceListItem {
   id: number
   invoice_number: string
@@ -409,6 +458,7 @@ export interface SalesInvoiceListItem {
   previous_balance: number
   new_balance: number
   notes: string | null
+  status: SalesInvoiceStatus
   created_at: string
 }
 
@@ -443,6 +493,20 @@ export interface CreateSalesInvoiceInput {
   items: CreateSalesInvoiceItemInput[]
 }
 
+export interface UpdateSalesInvoiceItemInput {
+  productName?: string
+  unit?: string | null
+  quantity?: number
+  unitPrice?: number
+}
+
+export interface AddSalesInvoiceItemInput {
+  productName: string
+  unit?: string | null
+  quantity: number
+  unitPrice: number
+}
+
 export interface CustomerPayment {
   id: number
   customer_id: number
@@ -461,7 +525,7 @@ export interface RecordCustomerPaymentInput {
 }
 
 export interface CustomerStatementEntry {
-  entry_type: 'invoice' | 'payment'
+  entry_type: 'invoice' | 'payment' | 'adjustment'
   entry_id: number
   entry_date: string
   reference: string | null
@@ -567,4 +631,231 @@ export interface UpdateBusinessProfileInput {
   email?: string
   taxNumber?: string
   commercialRegister?: string
+}
+
+// ── Dashboard analytics ──────────────────────────────────────
+export type DashboardRange = 'today' | 'week' | 'month' | 'last_month' | '3months' | 'year' | 'custom'
+
+export interface KpiComparison {
+  value: number
+  previousValue: number
+  changePercent: number
+  direction: 'up' | 'down' | 'flat'
+}
+
+export interface DashboardKpis {
+  range: { startDate: string; endDate: string }
+  totalDebt: KpiComparison
+  totalPurchases: KpiComparison
+  purchasesThisPeriod: KpiComparison
+  paymentsThisPeriod: KpiComparison
+  totalSuppliers: number
+  suppliersWithOutstandingDebt: number
+  averageInvoiceValue: KpiComparison
+}
+
+export interface DebtEvolutionPoint {
+  date: string
+  totalDebt: number
+}
+
+export interface DebtEvolutionResponse {
+  granularity: 'day' | 'week' | 'month'
+  points: DebtEvolutionPoint[]
+}
+
+export interface DebtBySupplierEntry {
+  supplier: string
+  debt: number
+}
+
+export interface PurchasePeriodEntry {
+  period: string
+  invoiceCount: number
+  total: number
+}
+
+export interface LargestPurchaseInvoice {
+  id: number
+  invoice_number: string
+  invoice_date: string
+  invoice_amount: number
+  supplier: string
+}
+
+export interface PurchaseBySupplierEntry {
+  supplier: string
+  total: number
+  invoiceCount: number
+}
+
+export interface PurchaseAnalytics {
+  granularity: 'day' | 'month'
+  perPeriod: PurchasePeriodEntry[]
+  largestInvoices: LargestPurchaseInvoice[]
+  bySupplier: PurchaseBySupplierEntry[]
+  averageInvoiceAmount: number
+  totalInvoiceCount: number
+  totalAmount: number
+}
+
+export interface PriceChangeEntry {
+  product: string
+  supplier: string
+  oldPrice: number
+  newPrice: number
+  diff: number
+  percent: number
+  date: string
+  invoiceNumber: string
+}
+
+export interface PriceChangesResponse {
+  changes: PriceChangeEntry[]
+  summary: {
+    increasedCount: number
+    decreasedCount: number
+    avgIncreasePercent: number
+    avgDecreasePercent: number
+  }
+}
+
+export interface OutstandingDebtEntry {
+  supplier: string
+  amount: number
+  oldestBucket: string
+  priority: 'high' | 'medium' | 'low'
+}
+
+export type ActivityType = 'invoice_imported' | 'invoice_approved' | 'payment_recorded' | 'supplier_created' | 'price_changed'
+
+export interface ActivityEntry {
+  type: ActivityType
+  ts: string
+  label: string
+  detail: number | null
+}
+
+// ── Payments analytics ───────────────────────────────────────
+export interface PaymentFilters {
+  range: DashboardRange
+  from?: string
+  to?: string
+  supplierId?: number | null
+}
+
+export interface PaymentPeriodEntry {
+  period: string
+  total: number
+  count: number
+}
+
+export interface CashFlowPeriodEntry {
+  period: string
+  purchased: number
+  paid: number
+}
+
+export interface PaymentAnalytics {
+  range: { startDate: string; endDate: string }
+  granularity: 'day' | 'month'
+  kpis: {
+    totalPaid: KpiComparison
+    paymentCount: KpiComparison
+    averagePayment: KpiComparison
+    largestPayment: KpiComparison
+  }
+  perPeriod: PaymentPeriodEntry[]
+  cashFlow: {
+    purchased: KpiComparison
+    paid: KpiComparison
+    /** purchased − paid: positive = debt grew, negative = debt shrank. */
+    netDebtChange: number
+    /** paid ÷ purchased as a percentage; null when nothing was purchased. */
+    paidRatio: number | null
+    perPeriod: CashFlowPeriodEntry[]
+  }
+}
+
+// ── Reports: debt analysis ───────────────────────────────────
+export type DebtScope = 'suppliers' | 'customers'
+
+export interface DebtFigures {
+  beginning: number
+  purchases: number
+  /** Paid/collected, as a positive amount. */
+  payments: number
+  /** Net of manual adjustments (signed: + increases debt). */
+  adjustments: number
+  ending: number
+  change: number
+  /** null when the beginning debt is 0. */
+  changePercent: number | null
+  /** payments ÷ purchases × 100; null when nothing was purchased. */
+  paymentRatio: number | null
+  invoiceCount: number
+  paymentCount: number
+}
+
+export interface DebtTransaction {
+  id: number
+  date: string
+  type: 'invoice' | 'payment' | 'adjustment'
+  /** Signed effect on debt: + increases, − decreases. */
+  amount: number
+  balanceAfter: number
+  entityId: number
+  entityName: string
+  invoiceId: number | null
+  reference: string | null
+  note: string | null
+}
+
+export interface DebtAnalysis {
+  scope: DebtScope
+  entity: { id: number; name: string } | null
+  granularity: 'day' | 'month'
+  range: { startDate: string; endDate: string; prevStartDate: string; prevEndDate: string }
+  current: DebtFigures
+  previous: DebtFigures
+  comparison: Record<'beginning' | 'purchases' | 'payments' | 'adjustments' | 'ending' | 'change', KpiComparison>
+  evolution: { date: string; debt: number }[]
+  perPeriod: { period: string; purchases: number; payments: number; adjustments: number }[]
+  transactions: DebtTransaction[]
+  transactionsTruncated: boolean
+}
+
+export interface DebtAnalysisFilters {
+  scope: DebtScope
+  range: DashboardRange
+  from?: string
+  to?: string
+  entityId?: number | null
+}
+
+// ── Mobile access (Android companion app) ────────────────────
+export interface MobileStatus {
+  enabled: boolean
+  running: boolean
+  port: number | null
+  hosts: { name: string; address: string }[]
+  desktopName: string
+  /** mDNS announcement active (phones can auto-find this PC). */
+  discovery: boolean
+  deviceCount: number
+}
+
+export interface MobileDevice {
+  id: number
+  name: string
+  created_at: string
+  last_seen_at: string | null
+  last_ip: string | null
+}
+
+export interface MobilePairingCode {
+  code: string
+  expiresAt: string
+  /** JSON string to render as the QR code. */
+  payload: string
 }
