@@ -28,7 +28,7 @@ Never add a new snapshot column without a corresponding ADR in `decisions.md`
 
 ### Invoice lifecycle: Pending Review → Approved (`invoiceProcessor.js`)
 A purchase invoice has exactly two content-relevant states, and the
-transition between them is one-way:
+transition between them is one-way (an Approved one can only be cancelled, below):
 
 - **Pending Review** — every OCR import lands here, *always*, regardless of
   match confidence or validation result. There is no auto-approve fast
@@ -85,13 +85,27 @@ metadata, not a financial fact. An Approved invoice behaves like a printed
 legal document: view, print, and view its already-posted stock/supplier
 effects — never edit.
 
-**Deliberately not implemented (Phase 1 scope):** an "Invoice Correction"
-workflow for fixing a mistake discovered *after* approval. That would need
-adjustment/reversal transactions that preserve accounting history rather
-than mutating a posted record in place — a materially different, larger
-feature. Do not build a workaround for this (e.g., letting the review page
-silently patch an approved item) without designing that adjustment-entry
-mechanism properly first.
+**Cancelling an Approved invoice** (`invoiceCancellation.js`,
+`POST /api/invoices/:id/cancel`, desktop only) is the one way to undo a
+mistake found after approval, such as the same paper entered twice. It
+follows the append-only rule: every posted stock movement, debt and
+accounting row gets an opposite row linked to the same invoice, in one
+transaction, and nothing earlier is changed or deleted.
+- The invoice stays readable as `Cancelled` with a reason. Reports count only
+  `Approved` invoices, so it drops out of purchases, aging and price history.
+- Its number becomes `<number> (ملغاة)`: (number, supplier) is `UNIQUE`, and
+  the correct invoice must still be enterable under the original number.
+- Product cost, last price and purchase totals go back to what the remaining
+  approved invoices say.
+- It is refused if a product would go below zero stock.
+- The preview (`GET /:id/cancel-preview`) lists manual debt/stock corrections
+  made after approval, because cancelling on top of one would correct twice.
+- It cannot be undone, and there is still no way to *edit* an approved
+  invoice: cancel it and enter the correct one.
+
+**Possible duplicates**: review warns when another invoice has the same
+supplier, date and total under a different number (a misread number gets past
+the `UNIQUE` rule). It is a warning, not a block.
 
 **Merge/split are frontend compositions, not backend primitives** — there's
 no dedicated "merge" or "split" endpoint. Merge = `updateInvoiceItem` (sum

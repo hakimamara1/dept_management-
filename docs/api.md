@@ -93,6 +93,8 @@ route below is rejected once the invoice is `Approved`.
 | GET | `/approved?limit=20&offset=0` | Paginated |
 | GET | `/:id/review` | Invoice header (incl. `approved_at`, `source`) + line items (with match candidates) + `attachments`. Backs both the Pending-Review edit UI and the Approved read-only view page — same endpoint, works for either status |
 | PATCH | `/:id/header` | Body: `{ invoiceNumber?, invoiceDate?, supplierId? }`. Corrects the header; only the fields sent change, and only their validation errors are cleared. 400 if it would duplicate another invoice of that supplier. **Pending Review only** |
+| GET | `/:id/cancel-preview` | Approved only. Debt before/after, product count, products without enough stock, and manual corrections made since approval. |
+| POST | `/:id/cancel` | Body: `{ reason }`. Approved only. Reverses stock, debt and accounting with opposite entries; status becomes `Cancelled`. Not available to phones. |
 | PATCH | `/:id/items/:itemId` | Body: `{ productName?, quantity?, unit?, unitPrice?, productId?, createNewProduct?: {unit} }`. Corrects fields and/or resolves the product match. **Pending Review only** |
 | POST | `/:id/items` | Body: `{ productName, quantity, unit?, unitPrice, productId?, createNewProduct?: {unit} }`. Adds a missing line. **Pending Review only** |
 | DELETE | `/:id/items/:itemId` | Removes an incorrect line; rejected if it's the last one. **Pending Review only** |

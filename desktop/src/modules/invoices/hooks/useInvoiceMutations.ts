@@ -99,6 +99,23 @@ export function useApproveInvoice(invoiceId: number) {
   })
 }
 
+export function useCancelInvoice(invoiceId: number) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (reason: string) => invoicesApi.cancel(invoiceId, reason),
+    onSuccess: () => {
+      toast.success('تم إلغاء الفاتورة وعكس الدين والمخزون')
+      // Debt, stock, costs and every report change with it. The still-open
+      // dialog's preview is left alone: it only exists for an approved invoice.
+      queryClient.invalidateQueries({ predicate: (query) => query.queryKey[1] !== 'cancel-preview' })
+    },
+    onError: (error: Error) => {
+      toast.error('فشل إلغاء الفاتورة', { description: error.message })
+    }
+  })
+}
+
 export function useUpdateInvoiceHeader(invoiceId: number) {
   const queryClient = useQueryClient()
 

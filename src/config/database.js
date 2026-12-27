@@ -80,6 +80,8 @@ class DatabaseManager {
         this._addColumnIfMissing('purchase_invoices', 'ocr_supplier_name', 'TEXT');
         this._addColumnIfMissing('customer_payments', 'transaction_type', "TEXT DEFAULT 'payment'");
         this._addColumnIfMissing('sales_invoices', 'status', "TEXT DEFAULT 'Final'");
+        this._addColumnIfMissing('purchase_invoices', 'cancelled_at', 'DATETIME');
+        this._addColumnIfMissing('purchase_invoices', 'cancel_reason', 'TEXT');
 
         // Seed the settings singleton row once — GET never has to special-case "no row yet".
         this.db.prepare('INSERT OR IGNORE INTO business_profile (id) VALUES (1)').run();

@@ -105,15 +105,16 @@ class DebtService {
      * @param {number} supplierId
      * @param {number} amount — positive = increase debt, negative = decrease
      * @param {string} reason
+     * @param {number|null} [invoiceId] — set when the adjustment cancels an invoice
      */
-    adjustBalance(supplierId, amount, reason) {
+    adjustBalance(supplierId, amount, reason, invoiceId = null) {
         const sanitizedAmount = parseNumber(amount);
         const currentBalance = this.getCurrentBalance(supplierId);
         const newBalance = currentBalance + sanitizedAmount;
 
         const result = db.stmts.debt.insertTransaction.run(
             supplierId,
-            null,
+            invoiceId,
             'adjustment',
             sanitizedAmount,
             newBalance,

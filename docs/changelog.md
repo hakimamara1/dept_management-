@@ -489,3 +489,14 @@ bound to port 3000, so the renderer showed "Unable to reach server."
   (`img-src` lacked the backend origin), so the review gallery never showed them.
 - Added `npm test` (`test/invoice-extract.test.js`).
 - The phone app can correct the number and date too.
+
+## Phase 20 — Cancel an approved invoice; warn about possible duplicates
+
+- **Why**: a number misread by one digit let the same paper be approved twice,
+  counting its stock and debt twice, with no way to undo it.
+- `invoiceCancellation.js`, `GET /:id/cancel-preview`, `POST /:id/cancel` and
+  `CancelInvoiceDialog.tsx` — see business-rules.md.
+- Desktop and phone review warn when supplier, date and total match another
+  invoice.
+- New columns `purchase_invoices.cancelled_at` and `cancel_reason`.
+- Added `test/invoice-cancel.test.js`.

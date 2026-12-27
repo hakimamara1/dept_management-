@@ -75,8 +75,11 @@ export default function InvoiceReviewScreen() {
 
   const fail = (e: Error) => Alert.alert(errorText(e, t))
 
+  // Optional: an older desktop app doesn't send it.
+  const similar = (data?.similarInvoices ?? []).map((i) => `#${i.invoice_number}`).join(' · ')
+
   function approve() {
-    Alert.alert(t('scan.approve'), t('scan.approveConfirm'), [
+    Alert.alert(t('scan.approve'), (similar ? `${t('review.similar')}: ${similar}\n\n` : '') + t('scan.approveConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('scan.approve'), onPress: () => m.approve.mutate(approveKey.current, { onSuccess: () => { toast(t('money.done')); router.back() }, onError: fail }) }
     ])
@@ -263,6 +266,7 @@ export default function InvoiceReviewScreen() {
                     <AppText variant="muted">{t('review.total')}</AppText>
                     <AppText variant="heading" style={{ fontVariant: ['tabular-nums'] }}>{formatCurrency(invoice.invoice_amount)}</AppText>
                   </View>
+                  {similar ? <AppText variant="caption" style={{ color: colors.destructive }}>{t('review.similar')}: {similar}</AppText> : null}
                   {!ready && <AppText variant="caption" style={{ color: colors.warning }}>• {blockers.join(' · ')}</AppText>}
                   <AppButton label={t('scan.approve')} onPress={approve} disabled={!ready || bulkBusy} loading={m.approve.isPending} />
                 </View>

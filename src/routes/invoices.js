@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const multer = require('multer');
 const invoiceProcessor = require('../services/invoiceProcessor');
+const invoiceCancellation = require('../services/invoiceCancellation');
 const aiExtractionService = require('../services/aiExtractionService');
 const db = require('../config/database');
 const { UPLOADS_DIR } = require('../config/paths');
@@ -171,6 +172,25 @@ router.post('/:id/approve', (req, res) => {
     }
 });
 
+// GET /api/invoices/:id/cancel-preview — what cancelling would change.
+router.get('/:id/cancel-preview', (req, res) => {
+    try {
+        res.json(invoiceCancellation.previewCancellation(parseInt(req.params.id)));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+// POST /api/invoices/:id/cancel — body { reason }. Approved only; reverses
+// stock, debt and accounting with opposite entries.
+router.post('/:id/cancel', (req, res) => {
+    try {
+        res.json(invoiceCancellation.cancelInvoice(parseInt(req.params.id), req.body?.reason));
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
 // PATCH /api/invoices/:id/header — correct number, date and/or supplier.
 // Pending Review only.
 router.patch('/:id/header', (req, res) => {
@@ -290,7 +310,9 @@ router.get('/:id/review', (req, res) => {
         const items = db.stmts.getReviewData.all(req.params.id);
         const attachments = db.stmts.getInvoiceAttachments.all(req.params.id);
 
-        res.json({ invoice, items, attachments });
+        const similarInvoices = invoiceCancellation.findSimilarInvoices(invoice);
+
+        res.json({ invoice, items, attachments, similarInvoices });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

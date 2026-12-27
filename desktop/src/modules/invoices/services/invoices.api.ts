@@ -4,6 +4,7 @@ import type {
   ApprovedInvoice,
   CreateManualInvoiceInput,
   InvoiceAttachment,
+  InvoiceCancelPreview,
   InvoiceReviewItem,
   InvoiceReviewResponse,
   PendingInvoice,
@@ -39,6 +40,10 @@ export const invoicesApi = {
   // Approve takes no body anymore — matching happens beforehand via the
   // item-editing calls below, the backend just checks everything is resolved.
   approve: (id: number) => apiClient.post<{ success: boolean; invoiceId: number }>(`/api/invoices/${id}/approve`),
+
+  // Approved only — reverses the posted stock, debt and accounting.
+  getCancelPreview: (id: number) => apiClient.get<InvoiceCancelPreview>(`/api/invoices/${id}/cancel-preview`),
+  cancel: (id: number, reason: string) => apiClient.post<{ success: boolean }>(`/api/invoices/${id}/cancel`, { reason }),
 
   updateHeader: (invoiceId: number, data: UpdateInvoiceHeaderInput) =>
     apiClient.patch<{ success: boolean }>(`/api/invoices/${invoiceId}/header`, data),

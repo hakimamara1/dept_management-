@@ -110,10 +110,11 @@ const QUERIES = {
                      WHERE pi.status = 'Pending Review'
                      GROUP BY pi.id
                      ORDER BY pi.created_at DESC`,
+    // Cancelled ones stay in this list: they were posted and reversed.
     getApproved: `SELECT pi.*, s.name as supplier_name
                       FROM purchase_invoices pi
                       JOIN suppliers s ON pi.supplier_id = s.id
-                      WHERE pi.status = 'Approved'
+                      WHERE pi.status IN ('Approved', 'Cancelled')
                       ORDER BY pi.invoice_date DESC
                       LIMIT ? OFFSET ?`,
     insert: `INSERT INTO purchase_invoices

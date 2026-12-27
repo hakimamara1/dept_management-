@@ -58,9 +58,11 @@ CREATE TABLE IF NOT EXISTS purchase_invoices (
     new_balance DECIMAL(15,2),
     payment_method TEXT,
     notes TEXT,
-    status TEXT DEFAULT 'Pending Review',  -- 'Pending Review', 'Approved', 'Rejected'
+    status TEXT DEFAULT 'Pending Review',  -- 'Pending Review', 'Approved', 'Cancelled', 'Rejected'
     validation_errors JSON,                  -- SQLite: TEXT storing JSON array
     approved_at DATETIME,                  -- set once, at the moment of approval — see invoiceProcessor.approveInvoice
+    cancelled_at DATETIME,                 -- set once, when an approved invoice is cancelled — see invoiceCancellation.js
+    cancel_reason TEXT,
     source TEXT DEFAULT 'ocr',             -- 'ocr' (pasted OCR JSON) or 'manual' (typed in from a handwritten invoice)
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id),

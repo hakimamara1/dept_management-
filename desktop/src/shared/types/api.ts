@@ -171,7 +171,7 @@ export interface AdjustBalanceInput {
 }
 
 // ── Invoices ──────────────────────────────────────────────
-export type InvoiceStatus = 'Pending Review' | 'Approved' | 'Rejected'
+export type InvoiceStatus = 'Pending Review' | 'Approved' | 'Cancelled' | 'Rejected'
 export type ItemMatchStatus = 'Pending' | 'Matched' | 'NewProduct' | 'UserSelected'
 
 export interface ApprovedInvoice {
@@ -211,6 +211,8 @@ export interface InvoiceReviewHeader {
   validation_errors: string | null
   notes: string | null
   approved_at: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
   // 'ocr' (pasted OCR JSON) or 'manual' (typed in from a handwritten invoice)
   source: 'ocr' | 'manual'
 }
@@ -244,6 +246,20 @@ export interface InvoiceReviewResponse {
   invoice: InvoiceReviewHeader
   items: InvoiceReviewItem[]
   attachments: InvoiceAttachment[]
+  // Same supplier, date and total under another number — likely the same paper
+  similarInvoices: { id: number; invoice_number: string; status: InvoiceStatus }[]
+}
+
+export interface InvoiceCancelPreview {
+  invoiceNumber: string
+  supplierName: string
+  amount: number
+  debtBefore: number
+  debtAfter: number
+  productCount: number
+  insufficientStock: { name: string; quantity: number; stock: number }[]
+  debtAdjustments: { amount: number; description: string | null; created_at: string }[]
+  stockAdjustments: string[]
 }
 
 // Only meaningful while the invoice is still Pending Review — the backend

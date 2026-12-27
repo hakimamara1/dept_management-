@@ -45,7 +45,7 @@ export function InvoiceReviewPage() {
     return <ErrorState message={error?.message ?? 'الفاتورة غير موجودة'} onRetry={() => refetch()} />
   }
 
-  const { invoice, items, attachments } = data
+  const { invoice, items, attachments, similarInvoices } = data
   const isPending = invoice.status === 'Pending Review'
 
   // The calculated total (sum of line items) is always invoice.invoice_amount
@@ -65,7 +65,15 @@ export function InvoiceReviewPage() {
   const dateMissing = validationErrors.some((e) => e.code === 'DATE_MISSING')
   const canApprove = invoice.supplier_id != null && !dateMissing
 
+  const similarNumbers = similarInvoices.map((i) => `#${i.invoice_number}`).join('، ')
+
   function handleApprove() {
+    if (
+      similarNumbers &&
+      !window.confirm(`توجد فاتورة لنفس المورد وبنفس التاريخ والمبلغ: ${similarNumbers}. هل هذه فاتورة مختلفة فعلاً؟`)
+    ) {
+      return
+    }
     approveInvoice.mutate(undefined, { onSuccess: () => navigate('/invoices') })
   }
 
@@ -98,14 +106,16 @@ export function InvoiceReviewPage() {
             <div className="text-xs text-muted-foreground">رقم الفاتورة</div>
             <div className="flex flex-wrap items-center gap-2 font-semibold">
               #{invoice.invoice_number}
-              <Badge variant={isPending ? 'warning' : 'success'}>{isPending ? 'قيد المراجعة' : 'معتمدة'}</Badge>
+              <Badge variant={isPending ? 'warning' : invoice.status === 'Cancelled' ? 'destructive' : 'success'}>
+                {isPending ? 'قيد المراجعة' : invoice.status === 'Cancelled' ? 'ملغاة' : 'معتمدة'}
+              </Badge>
               {invoice.source === 'manual' && <Badge variant="secondary">أُدخلت يدوياً</Badge>}
             </div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">المورد</div>
             {isPending ? (
-              <div className="mt-1 w-56">
+              <div className="mt-1 w-full max-w-56">
                 <SupplierPicker
                   value={invoice.supplier_id ? { id: invoice.supplier_id, name: invoice.supplier_name! } : null}
                   onChange={(supplier) => supplier && updateSupplier.mutate(supplier.id)}
@@ -246,6 +256,20 @@ export function InvoiceReviewPage() {
           <AlertTriangle className="size-4 shrink-0" />
           إجمالي الأصناف المحسوب يختلف عن إجمالي رأس الفاتورة المستخرج بالـ OCR — الإجمالي المحسوب هو ما سيُعتمد فعلياً.
           راجع الأصناف قبل الاعتماد.
+        </div>
+      )}
+
+      {isPending && similarInvoices.length > 0 && (
+        <div className="mb-6 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm font-medium text-destructive print:hidden">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>
+            قد تكون هذه الفاتورة مكررة — نفس المورد والتاريخ والمبلغ:{' '}
+            {similarInvoices.map((similar) => (
+              <Link key={similar.id} to={`/invoices/${similar.id}`} className="me-2 underline">
+                #{similar.invoice_number}
+              </Link>
+            ))}
+          </span>
         </div>
       )}
 

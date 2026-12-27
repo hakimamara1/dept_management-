@@ -227,8 +227,7 @@ the separate `PATCH /api/invoices/:id/notes` (works regardless of status,
 but is only meaningful post-approval since notes are also editable while
 still Pending Review through the normal item-adjacent form). See
 `business-rules.md` for the full "why" behind this immutability rule and
-the deliberately-deferred future "Invoice Correction" (adjustment-entry)
-workflow.
+how a wrong approved invoice is cancelled with opposite entries.
 
 ## Full flow diagram
 
