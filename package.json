@@ -1,5 +1,6 @@
 {
   "scripts": {
+    "test": "node --test test/invoice-extract.test.js",
     "rebuild:dev": "npm rebuild better-sqlite3"
   },
   "dependencies": {

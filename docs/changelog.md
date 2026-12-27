@@ -474,3 +474,18 @@ bound to port 3000, so the renderer showed "Unable to reach server."
   builds natively where the bug can't recur, but an actual install-and-launch
   test on Windows hardware/VM, or a successful CI run, is the remaining
   step to fully close this out.
+
+## Phase 19 — Photo import: missing values no longer fail, 1–3 photos per invoice
+
+- **Bug**: when the AI returned `null` for the invoice number (or date, or a
+  product name), the `NOT NULL` column rejected the whole import. A missing
+  supplier name was worse: it fuzzy-matched an existing supplier. All are now
+  saved with a stand-in and corrected in review — see `import-flow.md`.
+- Added `PATCH /api/invoices/:id/header` and `InvoiceHeaderEditor.tsx`.
+- `POST /extract` takes 1–3 photos of one invoice, sent to the AI together.
+- Duplicates are checked by supplier id after matching, with a readable message.
+- Failed imports delete their uploaded files; the debug logging and the
+  `debug-upload.jpg` copy are gone.
+- **Bug**: the page's Content-Security-Policy blocked every invoice photo
+  (`img-src` lacked the backend origin), so the review gallery never showed them.
+- Added `npm test` (`test/invoice-extract.test.js`).

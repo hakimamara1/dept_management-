@@ -1,39 +1,45 @@
 // services/validationService.js
 const db = require('../config/database');
+const { parseNumber } = require('../utils/parseNumber');
+const { cleanText, parseInvoiceDate } = require('../utils/ocrFields');
 
 const validateInvoice = (json) => {
     const errors = [];
     const warnings = [];
 
-    if (!json.invoice_number?.toString().trim()) {
-        errors.push({ field: 'invoice_number', message: 'Invoice number is required' });
+    // `code` marks a value the import had to fill in itself, so the review
+    // page and approveInvoice can tell it apart from one read off the paper.
+    if (!cleanText(json.invoice_number)) {
+        errors.push({ field: 'invoice_number', code: 'NUMBER_MISSING', message: 'رقم الفاتورة غير موجود في الصورة — تم وضع رقم مؤقت' });
     }
 
-    if (!json.supplier?.name?.trim()) {
-        errors.push({ field: 'supplier.name', message: 'Supplier name is required' });
+    if (!cleanText(json.supplier?.name)) {
+        errors.push({ field: 'supplier.name', code: 'SUPPLIER_MISSING', message: 'اسم المورد غير موجود في الصورة — اختر المورد' });
     }
 
-    if (!json.invoice_date) {
-        errors.push({ field: 'invoice_date', message: 'Invoice date is required' });
-    } else {
-        const parts = json.invoice_date.split('/');
-        if (parts.length !== 3) {
-            errors.push({ field: 'invoice_date', message: 'Invalid format. Expected DD/MM/YYYY' });
-        }
+    if (!parseInvoiceDate(json.invoice_date)) {
+        const raw = cleanText(json.invoice_date);
+        errors.push({
+            field: 'invoice_date',
+            code: 'DATE_MISSING',
+            message: raw
+                ? `تاريخ الفاتورة غير واضح ("${raw}") — أدخل التاريخ الصحيح`
+                : 'تاريخ الفاتورة غير موجود في الصورة — أدخل التاريخ الصحيح'
+        });
     }
 
     if (!json.items?.length) {
-        errors.push({ field: 'items', message: 'Invoice must contain at least one item' });
+        errors.push({ field: 'items', message: 'لم يتم العثور على أي صنف في الفاتورة' });
     } else {
         json.items.forEach((item, index) => {
-            if (!item.product_name?.trim()) {
-                errors.push({ field: `items[${index}].product_name`, message: 'Product name required' });
+            if (!cleanText(item.product_name)) {
+                errors.push({ field: `items[${index}].product_name`, message: `السطر ${index + 1}: اسم الصنف غير مقروء` });
             }
-            if (!item.quantity || item.quantity <= 0) {
-                errors.push({ field: `items[${index}].quantity`, message: 'Quantity must be > 0' });
+            if (!(parseNumber(item.quantity) > 0)) {
+                errors.push({ field: `items[${index}].quantity`, message: `السطر ${index + 1}: الكمية غير موجودة أو غير صالحة` });
             }
-            if (!item.unit_price || item.unit_price <= 0) {
-                errors.push({ field: `items[${index}].unit_price`, message: 'Unit price must be > 0' });
+            if (!(parseNumber(item.unit_price) > 0)) {
+                errors.push({ field: `items[${index}].unit_price`, message: `السطر ${index + 1}: السعر غير موجود أو غير صالح` });
             }
 
             const expectedTotal = item.quantity * item.unit_price;
@@ -61,10 +67,12 @@ const validateInvoice = (json) => {
     };
 };
 
-// Synchronous duplicate check
-const checkDuplicate = (invoiceNumber, supplierName) => {
-    const existing = db.stmts.getInvoiceByNumber.get(invoiceNumber, supplierName);
-    return existing ? { isDuplicate: true, existingInvoice: existing } : { isDuplicate: false };
+// Same number for the same supplier (the table's UNIQUE rule). Checked by
+// supplier id, after matching, so a slightly different spelling of the name
+// is still caught. excludeId skips the invoice being edited.
+const findDuplicate = (invoiceNumber, supplierId, excludeId = 0) => {
+    if (!supplierId) return null;
+    return db.stmts.getInvoiceByNumber.get(invoiceNumber, supplierId, excludeId) || null;
 };
 
-module.exports = { validateInvoice, checkDuplicate };
+module.exports = { validateInvoice, findDuplicate };

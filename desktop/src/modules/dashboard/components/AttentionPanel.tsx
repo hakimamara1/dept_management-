@@ -33,7 +33,7 @@ export function AttentionPanel() {
     ...(pendingInvoices.data ?? []).map((inv) => ({
       key: `invoice-${inv.id}`,
       icon: Receipt,
-      label: `فاتورة #${inv.invoice_number} — ${inv.supplier_name}`,
+      label: `فاتورة #${inv.invoice_number} — ${inv.supplier_name ?? 'مورد غير محدد'}`,
       detail: `${inv.pending_items} من ${inv.total_items} أصناف تحتاج مطابقة`,
       to: '/invoices'
     })),

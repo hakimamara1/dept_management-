@@ -6,8 +6,8 @@ entries. Entirely orchestrated by `src/services/invoiceProcessor.js`
 (`InvoiceProcessor` class, exported as a singleton). Two entry points feed
 the same `processOcrResult(ocrJson)`:
 
-- `POST /api/invoices/extract` — the frontend-facing path. Upload a photo
-  of the invoice; `aiExtractionService.js` calls a vision model on
+- `POST /api/invoices/extract` — the frontend-facing path. Upload 1–3 photos
+  of one invoice; `aiExtractionService.js` calls a vision model on
   Replicate to produce the OCR JSON, which is then handed to
   `processOcrResult()` unmodified. See "Phase 0" below.
 - `POST /api/invoices/ocr` — accepts already-extracted OCR JSON directly.
@@ -23,14 +23,16 @@ partway through (duplicate check, insert failure), nothing is committed.
 
 ## Phase 0 — AI extraction from a photo (`aiExtractionService.js`)
 
-`POST /api/invoices/extract` (multer, single file, field name `invoice`,
-10MB limit, reusing the same upload config as the attachment routes):
+`POST /api/invoices/extract` (multer, 1–3 images of one invoice in page order, field name
+`invoice`, 7MB each — Replicate's per-image limit for this model):
 
-1. Reads the uploaded image into a `data:<mimeType>;base64,<...>` URI — a
+1. Reads each uploaded image into a `data:<mimeType>;base64,<...>` URI — a
    data URI, not a public file URL, because Replicate's servers can't reach
    this app's local dev server (`127.0.0.1`).
-2. `aiExtractionService.extractInvoiceData(buffer, mimeType)` calls
-   `replicate.run("google/gemini-3.1-pro", { input: { prompt: EXTRACTION_PROMPT, image_input: [dataUri] } })`.
+2. `aiExtractionService.extractInvoiceData([{ buffer, mimeType }])` makes one call,
+   `replicate.run("google/gemini-3.1-pro", { input: { prompt: EXTRACTION_PROMPT, images: dataUris } })`.
+   All pages go in the same request so the model returns one invoice; the
+   prompt tells it not to repeat rows visible in two overlapping photos.
    `EXTRACTION_PROMPT` is a fixed, detailed instruction set (see the
    constant in that file) whose **output JSON schema was deliberately
    designed to match `processOcrResult()`'s expected input field-for-field**
@@ -45,11 +47,26 @@ partway through (duplicate check, insert failure), nothing is committed.
    the manual-entry sheet (`ManualInvoiceSheet.tsx`) as the fallback.
 4. The parsed JSON is handed to `processOcrResult()` — from here on,
    identical to Phases 1–7 below.
-5. On success, the route also saves the originally-uploaded photo as an
+5. In the same transaction, the route also saves every uploaded photo as an
    `invoice_attachments` row (same mechanism as
-   `POST /api/invoices/:id/attachments`) — so the source image stays
+   `POST /api/invoices/:id/attachments`) — so the source images stay
    attached to the invoice for later cross-checking, viewable on the
-   review page's photo gallery.
+   review page's photo gallery. If anything fails, the files are deleted.
+
+### Values the AI couldn't read
+
+The prompt tells the model to return `null` rather than guess, so missing
+values are normal and must never block the import. `processOcrResult()`
+stores a stand-in and records an entry in `validation_errors`:
+
+| Missing | Stored | `code` | Approval |
+|---|---|---|---|
+| Invoice number | `بدون-رقم-YYYYMMDD-N` | `NUMBER_MISSING` | Allowed — some handwritten invoices have none |
+| Date (or not a real date) | Today | `DATE_MISSING` | Blocked until a date is entered |
+| Supplier name | `supplier_id = NULL` | `SUPPLIER_MISSING` | Blocked until a supplier is chosen |
+| Product name | `صنف غير مقروء` | — | Blocked until matched, like any item; never learned as an alias |
+
+The user corrects number/date/supplier via `PATCH /:id/header`.
 
 `REPLICATE_API_TOKEN` (in `.env`, gitignored) is required for this route to
 work at all — `aiExtractionService.getClient()` throws immediately if it's
@@ -219,7 +236,7 @@ workflow.
 POST /api/invoices/extract  (photo upload — the frontend path)
   │
   ▼
-aiExtractionService: image → data URI → replicate.run(gemini-3.1-pro) → JSON
+aiExtractionService: 1–3 images → data URIs → replicate.run(gemini-3.1-pro) → JSON
   │
   ▼                                    POST /api/invoices/ocr
 processOcrResult(ocrJson) ◀────────────────────┘  (direct JSON — no UI, still callable)
@@ -241,6 +258,7 @@ GET /:id/review  (human opens the invoice)
   │
   ▼
   ┌─────────────────────────────────────────────┐
+  │ PATCH  /:id/header  (number/date/supplier)   │
   │ PATCH  /:id/items/:itemId  (correct/match)   │  ← repeatable, freely,
   │ POST   /:id/items          (add missing line)│    persists immediately,
   │ DELETE /:id/items/:itemId  (remove bad line) │    zero business effect

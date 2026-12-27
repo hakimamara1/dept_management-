@@ -7,6 +7,7 @@ import type {
   InvoiceReviewItem,
   InvoiceReviewResponse,
   PendingInvoice,
+  UpdateInvoiceHeaderInput,
   UpdateInvoiceItemInput
 } from '@shared/types/api'
 
@@ -15,12 +16,12 @@ export const invoicesApi = {
   getApproved: (limit = 100) => apiClient.get<ApprovedInvoice[]>(`/api/invoices/approved?limit=${limit}`),
   getReview: (id: number) => apiClient.get<InvoiceReviewResponse>(`/api/invoices/${id}/review`),
 
-  // Upload a photo of the invoice — an AI model (Replicate/Gemini) extracts
+  // Upload the photos of one invoice, in page order — an AI model (Replicate/Gemini) extracts
   // the data server-side, which then lands at Pending Review exactly like
   // the old JSON-paste flow did.
-  extract: (file: File) => {
+  extract: (files: File[]) => {
     const formData = new FormData()
-    formData.append('invoice', file)
+    files.forEach((file) => formData.append('invoice', file))
     return apiClient.postForm<{ invoiceId: number; status: string }>('/api/invoices/extract', formData)
   },
 
@@ -39,6 +40,8 @@ export const invoicesApi = {
   // item-editing calls below, the backend just checks everything is resolved.
   approve: (id: number) => apiClient.post<{ success: boolean; invoiceId: number }>(`/api/invoices/${id}/approve`),
 
+  updateHeader: (invoiceId: number, data: UpdateInvoiceHeaderInput) =>
+    apiClient.patch<{ success: boolean }>(`/api/invoices/${invoiceId}/header`, data),
   updateItem: (invoiceId: number, itemId: number, data: UpdateInvoiceItemInput) =>
     apiClient.patch<InvoiceReviewItem>(`/api/invoices/${invoiceId}/items/${itemId}`, data),
   addItem: (invoiceId: number, data: AddInvoiceItemInput) =>

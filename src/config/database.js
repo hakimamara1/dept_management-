@@ -225,10 +225,15 @@ class DatabaseManager {
                  VALUES (?, ?, ?, ?, ?, ?)`
             ),
             getInvoiceByNumber: this.db.prepare(
-                `SELECT pi.*, s.name as supplier_name 
-                 FROM purchase_invoices pi 
-                 JOIN suppliers s ON pi.supplier_id = s.id 
-                 WHERE pi.invoice_number = ? AND s.name = ?`
+                `SELECT pi.*, s.name as supplier_name
+                 FROM purchase_invoices pi
+                 JOIN suppliers s ON pi.supplier_id = s.id
+                 WHERE pi.invoice_number = ? AND pi.supplier_id = ? AND pi.id != ?`
+            ),
+            updateInvoiceHeader: this.db.prepare(
+                `UPDATE purchase_invoices
+                 SET invoice_number = ?, invoice_date = ?, supplier_id = ?, validation_errors = ?
+                 WHERE id = ?`
             ),
             insertInvoice: this.db.prepare(
                 `INSERT INTO purchase_invoices
@@ -278,7 +283,7 @@ class DatabaseManager {
                  VALUES (?, ?, ?)`
             ),
             getInvoiceAttachments: this.db.prepare(
-                `SELECT * FROM invoice_attachments WHERE invoice_id = ? ORDER BY uploaded_at ASC`
+                `SELECT * FROM invoice_attachments WHERE invoice_id = ? ORDER BY uploaded_at ASC, id ASC`
             ),
             getInvoiceAttachmentById: this.db.prepare('SELECT * FROM invoice_attachments WHERE id = ?'),
             deleteInvoiceAttachment: this.db.prepare('DELETE FROM invoice_attachments WHERE id = ?'),
@@ -337,7 +342,7 @@ class DatabaseManager {
                         COUNT(pii.id) as total_items,
                         SUM(CASE WHEN pii.match_status = 'Pending' THEN 1 ELSE 0 END) as pending_items
                  FROM purchase_invoices pi
-                 JOIN suppliers s ON pi.supplier_id = s.id
+                 LEFT JOIN suppliers s ON pi.supplier_id = s.id
                  LEFT JOIN purchase_invoice_items pii ON pi.id = pii.invoice_id
                  WHERE pi.status = 'Pending Review'
                  GROUP BY pi.id`

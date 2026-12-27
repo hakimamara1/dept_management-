@@ -11,7 +11,7 @@ const MODEL = 'google/gemini-3.1-pro';
 // quantity,unit_price,discount,tax,total_price}), so the parsed result is
 // handed to processOcrResult() completely unmodified. Extra fields it
 // doesn't read yet (customer, per-item barcode/category) are just ignored.
-const EXTRACTION_PROMPT = `You are an enterprise invoice extraction engine. Your task is to analyze the attached invoice image and extract all available information into a JSON object.
+const EXTRACTION_PROMPT = `You are an enterprise invoice extraction engine. Your task is to analyze the attached invoice image(s) and extract all available information into a JSON object.
 # Rules
 You MUST follow these rules exactly.
 1. Return ONLY valid JSON.
@@ -84,6 +84,17 @@ JSON SCHEMA
 }
 
 ############################
+Multiple Images
+############################
+
+All attached images are pages of ONE invoice, in page order. Return ONE JSON object for the whole invoice, never an array.
+- "items" must contain the rows of every page, in page order.
+- If the same part of the paper is visible in two images, extract those rows only once.
+- If the paper itself lists the same product on two separate rows, keep both rows.
+- Subtotals carried from one page to the next are not product rows.
+- Read the totals and the new balance from the page that shows the final values.
+
+############################
 Extraction Rules
 ############################
 
@@ -123,7 +134,7 @@ Do NOT move them into quantity.
 Validation Rules
 ############################
 
-If there are 22 product rows, the JSON must contain exactly 22 objects.
+If there are 22 product rows in total across all images, the JSON must contain exactly 22 objects.
 Do not skip rows.
 Do not reorder rows.
 Do not create extra rows.
@@ -147,20 +158,16 @@ function stripMarkdownFence(text) {
   return fenceMatch ? fenceMatch[1] : trimmed;
 }
 
-async function extractInvoiceData(imageBuffer, mimeType) {
+// images: [{ buffer, mimeType }] — the pages of one invoice, in order.
+async function extractInvoiceData(images) {
   const replicate = getClient();
-  const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
-
-  // ── DEBUG Step 3: is the data URI well-formed? ──
-  console.log('[extract][3] data URI first 120 chars:', dataUri.slice(0, 120));
-  console.log('[extract][3] data URI total length:', dataUri.length, '| mimeType passed in:', mimeType);
 
   let output;
   try {
     output = await replicate.run(MODEL, {
       input: {
         prompt: EXTRACTION_PROMPT,
-        images: [dataUri]
+        images: images.map(({ buffer, mimeType }) => `data:${mimeType};base64,${buffer.toString('base64')}`)
       }
     });
   } catch (err) {
@@ -171,17 +178,12 @@ async function extractInvoiceData(imageBuffer, mimeType) {
   // models that stream output in chunks — normalize either shape.
   const rawText = Array.isArray(output) ? output.join('') : String(output);
 
-  // ── DEBUG Step 5: exactly what Replicate returned, before any parsing ──
-  console.log('[extract][5] raw Replicate output (first 2000 chars):', rawText.slice(0, 2000));
-
-  let parsed;
   try {
-    parsed = JSON.parse(stripMarkdownFence(rawText));
+    return JSON.parse(stripMarkdownFence(rawText));
   } catch {
+    console.error('[extract] response is not valid JSON, starts with:', rawText.slice(0, 500));
     throw new Error('فشل استخراج بيانات الفاتورة — حاول مرة أخرى أو أدخلها يدوياً');
   }
-
-  return parsed;
 }
 
 module.exports = { extractInvoiceData, EXTRACTION_PROMPT };
