@@ -18,6 +18,7 @@ import {
   useDeleteInvoiceAttachment,
   useUpdateInvoiceNotes
 } from '../hooks/useInvoiceMutations'
+import { InvoiceHeaderEditor } from '../components/InvoiceHeaderEditor'
 import { InvoiceItemsTable } from '../components/InvoiceItemsTable'
 
 export function InvoiceReviewPage() {
@@ -50,12 +51,15 @@ export function InvoiceReviewPage() {
   const difference = hasOcrTotal ? invoice.invoice_amount - (invoice.ocr_header_total as number) : 0
   const hasDifference = hasOcrTotal && Math.abs(difference) > 0.01
 
-  let validationErrors: string[] = []
+  let validationErrors: { code?: string; message?: string }[] = []
   try {
-    validationErrors = invoice.validation_errors ? JSON.parse(invoice.validation_errors).map((e: any) => e.message ?? String(e)) : []
+    validationErrors = invoice.validation_errors ? JSON.parse(invoice.validation_errors) : []
   } catch {
     validationErrors = []
   }
+  const numberMissing = validationErrors.some((e) => e.code === 'NUMBER_MISSING')
+  const dateMissing = validationErrors.some((e) => e.code === 'DATE_MISSING')
+  const canApprove = invoice.supplier_id != null && !dateMissing
 
   function handleApprove() {
     approveInvoice.mutate(undefined, { onSuccess: () => navigate('/invoices') })
@@ -88,7 +92,7 @@ export function InvoiceReviewPage() {
         <CardContent className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-5">
           <div>
             <div className="text-xs text-muted-foreground">رقم الفاتورة</div>
-            <div className="flex items-center gap-2 font-semibold">
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
               #{invoice.invoice_number}
               <Badge variant={isPending ? 'warning' : 'success'}>{isPending ? 'قيد المراجعة' : 'معتمدة'}</Badge>
               {invoice.source === 'manual' && <Badge variant="secondary">أُدخلت يدوياً</Badge>}
@@ -96,13 +100,17 @@ export function InvoiceReviewPage() {
           </div>
           <div>
             <div className="text-xs text-muted-foreground">المورد</div>
-            <Link to={`/suppliers/${invoice.supplier_id}`} className="font-semibold text-primary hover:underline">
-              {invoice.supplier_name}
-            </Link>
+            {invoice.supplier_id != null ? (
+              <Link to={`/suppliers/${invoice.supplier_id}`} className="font-semibold text-primary hover:underline">
+                {invoice.supplier_name}
+              </Link>
+            ) : (
+              <div className="font-semibold text-warning">غير محدد</div>
+            )}
           </div>
           <div>
             <div className="text-xs text-muted-foreground">التاريخ</div>
-            <div className="font-semibold">{formatDate(invoice.invoice_date)}</div>
+            <div className="font-semibold">{dateMissing ? '—' : formatDate(invoice.invoice_date)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">مبلغ الفاتورة</div>
@@ -118,6 +126,15 @@ export function InvoiceReviewPage() {
           )}
         </CardContent>
       </Card>
+
+      {isPending && (
+        <InvoiceHeaderEditor
+          key={`${invoice.id}|${invoice.invoice_number}|${invoice.invoice_date}|${invoice.supplier_id}|${invoice.validation_errors}`}
+          invoice={invoice}
+          numberMissing={numberMissing}
+          dateMissing={dateMissing}
+        />
+      )}
 
       {(attachments.length > 0 || isPending) && (
         <Card className="mb-6 print:hidden">
@@ -220,8 +237,8 @@ export function InvoiceReviewPage() {
             ملاحظات على البيانات المستخرجة
           </div>
           <ul className="ms-6 list-disc text-sm text-muted-foreground">
-            {validationErrors.map((msg, i) => (
-              <li key={i}>{msg}</li>
+            {validationErrors.map((e, i) => (
+              <li key={i}>{e.message ?? String(e)}</li>
             ))}
           </ul>
         </div>
@@ -260,7 +277,11 @@ export function InvoiceReviewPage() {
       {isPending && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 backdrop-blur-sm print:hidden">
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-3">
-            <span className="text-sm text-muted-foreground">{items.length} صنف — راجع كل صنف قبل الاعتماد</span>
+            <span className="text-sm text-muted-foreground">
+              {canApprove
+                ? `${items.length} صنف — راجع كل صنف قبل الاعتماد`
+                : 'أكمل المورد والتاريخ في بيانات الفاتورة قبل الاعتماد'}
+            </span>
             <div className="flex gap-2">
               <Button
                 variant="outline"
@@ -270,7 +291,7 @@ export function InvoiceReviewPage() {
               >
                 حذف الفاتورة
               </Button>
-              <Button onClick={handleApprove} disabled={approveInvoice.isPending}>
+              <Button onClick={handleApprove} disabled={!canApprove || approveInvoice.isPending}>
                 {approveInvoice.isPending ? t('common.loading') : t('invoices.approve')}
               </Button>
             </div>

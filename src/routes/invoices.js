@@ -2,6 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const path = require('path');
+const crypto = require('crypto');
 const fs = require('fs');
 const multer = require('multer');
 const invoiceProcessor = require('../services/invoiceProcessor');
@@ -22,10 +23,37 @@ const storage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, uploadsDir),
     filename: (req, file, cb) => {
         const safeName = file.originalname.replace(/[^a-zA-Z0-9.؀-ۿ_-]/g, '_');
-        cb(null, `${req.params.id || 'new'}-${Date.now()}-${safeName}`);
+        // Random part: two photos of one upload can share a name and a millisecond.
+        const unique = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+        cb(null, `${req.params.id || 'new'}-${unique}-${safeName}`);
     }
 });
 const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 } });
+
+// Photos sent to the AI. Replicate's limit for this model is 7MB per image.
+const MAX_EXTRACT_PHOTOS = 3;
+const MAX_EXTRACT_PHOTO_MB = 7;
+const extractUpload = multer({
+    storage,
+    limits: { fileSize: MAX_EXTRACT_PHOTO_MB * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        if (file.mimetype.startsWith('image/')) cb(null, true);
+        else cb(new Error('الملف يجب أن يكون صورة'));
+    }
+}).array('invoice', MAX_EXTRACT_PHOTOS);
+
+// Runs the upload and answers with a readable message if it's rejected
+// (multer has already removed the files it saved in that case).
+function receiveExtractPhotos(req, res, next) {
+    extractUpload(req, res, (err) => {
+        if (!err) return next();
+        const messages = {
+            LIMIT_UNEXPECTED_FILE: `يمكن رفع ${MAX_EXTRACT_PHOTOS} صور كحد أقصى لكل فاتورة`,
+            LIMIT_FILE_SIZE: `حجم الصورة يجب ألا يتجاوز ${MAX_EXTRACT_PHOTO_MB} ميغابايت`
+        };
+        res.status(400).json({ error: messages[err.code] || err.message });
+    });
+}
 
 // POST /api/invoices/manual — for a supplier's handwritten invoice, where
 // there's no OCR JSON to paste. See invoiceProcessor.createManualInvoice.
@@ -38,44 +66,38 @@ router.post('/manual', (req, res) => {
     }
 });
 
-// POST /api/invoices/extract — upload a photo of the invoice, an AI model
-// (Replicate/Gemini) extracts the data, then it's handed to the exact same
-// processOcrResult() the JSON-paste route uses — lands at Pending Review
-// like any other import. The uploaded photo is kept as an attachment.
-router.post('/extract', upload.single('invoice'), async (req, res) => {
+// POST /api/invoices/extract — upload 1–3 photos (the pages of one
+// invoice), an AI model (Replicate/Gemini) extracts the data, then it's
+// handed to the exact same processOcrResult() the JSON route uses — lands at
+// Pending Review like any other import. The photos are kept as attachments.
+router.post('/extract', receiveExtractPhotos, async (req, res) => {
+    const files = req.files || [];
     try {
-        if (!req.file) {
+        if (!files.length) {
             return res.status(400).json({ error: 'صورة الفاتورة مطلوبة' });
         }
 
-        // ── DEBUG Step 1: what multer actually received ──
-        console.log('[extract][1] multer file:', {
-            originalname: req.file.originalname,
-            mimetype: req.file.mimetype,
-            size: req.file.size,
-            path: req.file.path
-        });
-
-        const buffer = fs.readFileSync(req.file.path);
-
-        // ── DEBUG Step 2: is the saved file itself valid? ──
-        console.log('[extract][2] buffer length:', buffer.length,
-            '| first bytes (hex):', buffer.subarray(0, 16).toString('hex'));
-        const debugCopyPath = path.join(uploadsDir, 'debug-upload.jpg');
-        fs.writeFileSync(debugCopyPath, buffer);
-        console.log('[extract][2] debug copy saved to:', debugCopyPath);
-
-        const ocrJson = await aiExtractionService.extractInvoiceData(buffer, req.file.mimetype);
-        const result = invoiceProcessor.processOcrResult(ocrJson);
-
-        db.stmts.insertInvoiceAttachment.run(
-            result.invoiceId,
-            `invoice-attachments/${req.file.filename}`,
-            req.file.originalname
+        const ocrJson = await aiExtractionService.extractInvoiceData(
+            files.map((file) => ({ buffer: fs.readFileSync(file.path), mimeType: file.mimetype }))
         );
+
+        // One transaction: never an invoice without its photos.
+        const result = db.transaction(() => {
+            const created = invoiceProcessor.processOcrResult(ocrJson);
+            for (const file of files) {
+                db.stmts.insertInvoiceAttachment.run(
+                    created.invoiceId,
+                    `invoice-attachments/${file.filename}`,
+                    file.originalname
+                );
+            }
+            return created;
+        })();
 
         res.json(result);
     } catch (err) {
+        // Nothing was saved, so nothing points at these files.
+        for (const file of files) fs.rmSync(file.path, { force: true });
         res.status(400).json({ error: err.message });
     }
 });
@@ -144,6 +166,16 @@ router.post('/:id/approve', (req, res) => {
     try {
         const result = invoiceProcessor.approveInvoice(parseInt(req.params.id));
         res.json(result);
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+});
+
+// PATCH /api/invoices/:id/header — correct number, date and/or supplier.
+// Pending Review only.
+router.patch('/:id/header', (req, res) => {
+    try {
+        res.json(invoiceProcessor.updateInvoiceHeader(parseInt(req.params.id), req.body));
     } catch (err) {
         res.status(400).json({ error: err.message });
     }
@@ -238,7 +270,7 @@ router.get('/:id/review', (req, res) => {
         const invoice = db.prepare(
             `SELECT pi.*, s.name as supplier_name, s.current_balance
              FROM purchase_invoices pi
-             JOIN suppliers s ON pi.supplier_id = s.id
+             LEFT JOIN suppliers s ON pi.supplier_id = s.id
              WHERE pi.id = ?`
         ).get(req.params.id);
 

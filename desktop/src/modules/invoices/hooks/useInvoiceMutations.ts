@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { queryKeys } from '@shared/lib/query-client'
-import type { AddInvoiceItemInput, CreateManualInvoiceInput, UpdateInvoiceItemInput } from '@shared/types/api'
+import type { AddInvoiceItemInput, CreateManualInvoiceInput, UpdateInvoiceHeaderInput, UpdateInvoiceItemInput } from '@shared/types/api'
 import { invoicesApi } from '../services/invoices.api'
 
 // Not scoped to one invoiceId at hook level (unlike most hooks in this
@@ -26,7 +26,7 @@ export function useExtractInvoice() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (file: File) => invoicesApi.extract(file),
+    mutationFn: (files: File[]) => invoicesApi.extract(files),
     onSuccess: (result) => {
       toast.success(`تم استخراج الفاتورة (رقم ${result.invoiceId}) — راجعها قبل الاعتماد`)
       queryClient.invalidateQueries({ queryKey: queryKeys.invoices.pending })
@@ -95,6 +95,22 @@ export function useApproveInvoice(invoiceId: number) {
     },
     onError: (error: Error) => {
       toast.error('فشل اعتماد الفاتورة', { description: error.message })
+    }
+  })
+}
+
+export function useUpdateInvoiceHeader(invoiceId: number) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (data: UpdateInvoiceHeaderInput) => invoicesApi.updateHeader(invoiceId, data),
+    onSuccess: () => {
+      toast.success('تم تصحيح بيانات الفاتورة')
+      queryClient.invalidateQueries({ queryKey: queryKeys.invoices.review(invoiceId) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.invoices.pending })
+    },
+    onError: (error: Error) => {
+      toast.error('فشل تصحيح بيانات الفاتورة', { description: error.message })
     }
   })
 }

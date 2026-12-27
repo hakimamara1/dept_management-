@@ -39,7 +39,9 @@ transition between them is one-way:
   decisions, submit as a batch" step anymore. Editing is always inert: it
   only ever touches `purchase_invoice_items`, never stock/debt/accounting.
 - **Approved** — the result of `POST /api/invoices/:id/approve` (no body).
-  Requires **every** item to already carry a real `product_id`; rejects
+  Requires a supplier and a confirmed date (see "Values the AI couldn't
+  read" in `import-flow.md`), and **every** item to already carry a real
+  `product_id`; rejects
   with a message naming every still-unmatched item otherwise — there is no
   partial approval. On success: `status='Approved'`, then
   `executeBusinessLogic()` posts stock/debt/cost/accounting in one shot.

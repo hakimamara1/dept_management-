@@ -41,7 +41,8 @@ export function InvoicesPage() {
     {
       accessorKey: 'supplier_name',
       header: 'المورد',
-      meta: { exportLabel: 'المورد' }
+      meta: { exportLabel: 'المورد' },
+      cell: ({ row }) => row.original.supplier_name ?? <span className="text-warning">مورد غير محدد</span>
     },
     {
       accessorKey: 'invoice_date',

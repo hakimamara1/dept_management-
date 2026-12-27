@@ -173,7 +173,7 @@ invoices.db                  Stray empty DB file at repo root (unused — the re
 Full detail and reasoning for each of these: [`docs/roadmap.md`](docs/roadmap.md).
 
 - **No authentication or authorization** on any route — anyone who can reach port 3000 can read/write invoices, adjust stock, record payments, and edit accounting entries. Single-user offline-desktop assumption throughout; would need revisiting from scratch for any networked/multi-user deployment.
-- **No automated tests** — the matching thresholds, balance math, and double-entry assertions have no regression coverage. Verification so far has been manual (`curl` + browser click-through).
+- **Few automated tests** — `npm test` covers the photo-upload import only; the matching thresholds, balance math, and double-entry assertions have no regression coverage.
 - **`product_aliases.normalized_alias` is globally unique**, not scoped per supplier — the same shorthand text can only ever map to one product across all suppliers, which will misfire if two unrelated products get abbreviated the same way by OCR.
 - **Two SQLite files exist** — `invoices.db` at the repo root is empty/unused; the live database is `src/data/invoices.db`. Worth deleting the root one to avoid confusion.
 - **`dotenv` and `multer` are installed but not wired up** — port/DB path are hardcoded, and there's no route that accepts an uploaded invoice image, meaning OCR extraction must currently happen entirely outside this codebase.
