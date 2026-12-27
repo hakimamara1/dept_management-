@@ -268,7 +268,7 @@ router.get('/pending', (req, res) => {
 router.get('/:id/review', (req, res) => {
     try {
         const invoice = db.prepare(
-            `SELECT pi.*, s.name as supplier_name, s.current_balance
+            `SELECT pi.*, s.id as supplier_id, s.name as supplier_name, s.current_balance
              FROM purchase_invoices pi
              LEFT JOIN suppliers s ON pi.supplier_id = s.id
              WHERE pi.id = ?`

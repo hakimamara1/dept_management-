@@ -105,7 +105,7 @@ a supplier's handwritten invoice, where there's no OCR JSON to paste. Lands
 at `Pending Review` exactly like an OCR import and goes through the exact
 same editing/approval pipeline above; the only real differences:
 - The supplier is picked directly (`SupplierPicker`), so there's no
-  `supplierMatcher` fuzzy-matching step.
+  `supplierMatcher` step.
 - Every item requires a deliberate product decision at entry time — either
   an existing `productId` or `createNewProduct` — so `match_status` is
   always `UserSelected`/`NewProduct`, never `Pending`. There's no OCR

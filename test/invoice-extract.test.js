@@ -163,6 +163,46 @@ test('a number where text is expected is accepted', async () => {
     assert.equal(inv.invoice_amount, 5000);
 });
 
+test('supplier: same name is used, similar is asked, different is created', async () => {
+    const add = (name) => db.prepare('INSERT INTO suppliers (name) VALUES (?)').run(name).lastInsertRowid;
+    const saved = add('مؤسسة الأمين');
+    add('محمد علي');
+    const read = async (name) => (await uploadAndReview(invoice({ supplier: { name } }))).invoice;
+
+    for (const name of ['مؤسسة الأمين', 'مؤسسه الامين', ' مؤسسة  الأمين. ']) {
+        assert.equal((await read(name)).supplier_id, saved, name);
+    }
+    for (const name of ['مؤسسة الأمير', 'شركة الأمين', 'الأمين', 'علي محمد', 'محمد علي بن يوسف']) {
+        const inv = await read(name);
+        assert.equal(inv.supplier_id, null, name);
+        assert.deepEqual(codes(inv), ['SUPPLIER_UNSURE'], name);
+    }
+    // Same length as saved names, and a shared generic word, but unrelated.
+    for (const name of ['مؤسسة النجوم', 'شركة البركة']) {
+        const inv = await read(name);
+        assert.equal(inv.supplier_name, name);
+        assert.deepEqual(codes(inv), []);
+    }
+
+    const unsure = await read('الأمين');
+    assert.equal((await call('POST', `/${unsure.id}/approve`)).status, 400);
+    await call('PATCH', `/${unsure.id}/header`, { supplierId: saved });
+    assert.equal((await call('POST', `/${unsure.id}/approve`)).status, 200);
+});
+
+test('invoice whose supplier was deleted can be repaired', async () => {
+    const { invoice: inv } = await uploadAndReview(invoice({ supplier: { name: 'للحذف' } }));
+    db.pragma('foreign_keys = OFF');
+    db.prepare('DELETE FROM suppliers WHERE id = ?').run(inv.supplier_id);
+    db.pragma('foreign_keys = ON');
+
+    assert.equal((await call('GET', `/${inv.id}/review`)).body.invoice.supplier_id, null);
+    assert.equal((await call('POST', `/${inv.id}/approve`)).status, 400);
+    assert.equal((await call('PATCH', `/${inv.id}/header`, { invoiceNumber: 'FIXED' })).status, 200);
+    assert.equal((await call('PATCH', `/${inv.id}/header`, { supplierId })).status, 200);
+    assert.equal((await call('POST', `/${inv.id}/approve`)).status, 200);
+});
+
 test('unreadable product name is never learned as an alias', async () => {
     const items = [{ product_name: null, quantity: 1, unit_price: 50 }];
     const first = await uploadAndReview(invoice({ items }));

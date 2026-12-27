@@ -64,6 +64,7 @@ stores a stand-in and records an entry in `validation_errors`:
 | Invoice number | `بدون-رقم-YYYYMMDD-N` | `NUMBER_MISSING` | Allowed — some handwritten invoices have none |
 | Date (or not a real date) | Today | `DATE_MISSING` | Blocked until a date is entered |
 | Supplier name | `supplier_id = NULL` | `SUPPLIER_MISSING` | Blocked until a supplier is chosen |
+| Supplier name only similar to a saved one | `supplier_id = NULL` | `SUPPLIER_UNSURE` | Blocked until a supplier is chosen |
 | Product name | `صنف غير مقروء` | — | Blocked until matched, like any item; never learned as an alias |
 
 The user corrects number/date/supplier via `PATCH /:id/header`.
@@ -102,17 +103,21 @@ Dates arrive `DD/MM/YYYY` and are converted to SQLite's `YYYY-MM-DD` by
 ## Phase 1 — Validate (`validationService.js`)
 
 `validationService.validateInvoice(ocrJson)` returns `{ isValid, status, errors, warnings }`.
-`validationService.checkDuplicate(invoiceNumber, supplierName)` — if a match
-is found, the whole pipeline **throws immediately** (`Duplicate invoice: <id>`),
-rolling back the transaction. No partial invoice is ever created for a
+`validationService.findDuplicate(invoiceNumber, supplierId)` runs right after
+Phase 2 — if a match is found, the whole pipeline **throws immediately**
+(naming the invoice and supplier), rolling back the transaction. No partial invoice is ever created for a
 duplicate.
 
 ## Phase 2 — Match supplier (`supplierMatcher.js`)
 
-`supplierMatcher.findOrCreateSupplier(ocrJson.supplier || {})` — fuzzy-
-matches against existing suppliers by name, or inserts a new one if nothing
-matches closely enough. Returns `{ supplier, ...matchInfo }`; `supplier.id`
-becomes the invoice's `supplier_id`.
+`supplierMatcher.findOrCreateSupplier(ocrJson.supplier || {})` never guesses,
+because a wrong match posts debt to the wrong account:
+
+| Name on the paper | Result |
+|---|---|
+| Same as a saved supplier (ignoring alef/ya/kaf/ة variants, diacritics, punctuation) | That supplier |
+| Similar — one name contains the other's words, or Jaro-Winkler ≥ 0.85, ignoring generic words like شركة/مؤسسة | `supplier_id = NULL`, error `SUPPLIER_UNSURE` naming the similar suppliers; the user chooses in review |
+| Different | A new supplier |
 
 ## Phase 3 — Insert invoice header
 
@@ -245,7 +250,7 @@ processOcrResult(ocrJson) ◀─────────────────
 validate + duplicate-check ──(dup)──▶ throw, rollback
   │
   ▼
-match/create supplier
+use / create supplier, or leave empty if unsure
   │
   ▼
 insert purchase_invoices (status='Pending Review', always)

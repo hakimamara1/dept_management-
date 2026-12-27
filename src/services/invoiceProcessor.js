@@ -62,6 +62,14 @@ class InvoiceProcessor {
             // ── Phase 3: Match Supplier ──
             const supplierResult = supplierMatcher.findOrCreateSupplier(ocrJson.supplier || {});
             const supplierId = supplierResult.supplier?.id ?? null;
+            if (supplierResult.action === 'unsure') {
+                const similar = supplierResult.candidates.slice(0, 3).map((name) => `"${name}"`).join('، ');
+                validation.errors.push({
+                    field: 'supplier.name',
+                    code: 'SUPPLIER_UNSURE',
+                    message: `اسم المورد في الصورة "${cleanText(ocrJson.supplier.name)}" يشبه ${similar} — اختر المورد الصحيح أو أضف مورداً جديداً`
+                });
+            }
 
             const invoiceNumber = cleanText(ocrJson.invoice_number) || this._nextTemporaryNumber();
             this._requireUniqueNumber(invoiceNumber, supplierId);
@@ -422,7 +430,7 @@ class InvoiceProcessor {
     updateInvoiceHeader(invoiceId, { invoiceNumber, invoiceDate, supplierId } = {}) {
         const transaction = db.transaction(() => {
             const invoice = this._requirePendingInvoice(invoiceId);
-            const next = { number: invoice.invoice_number, date: invoice.invoice_date, supplierId: invoice.supplier_id };
+            const next = { number: invoice.invoice_number, date: invoice.invoice_date, supplierId: this._existingSupplierId(invoice.supplier_id) };
             const corrected = [];
 
             if (invoiceNumber !== undefined) {
@@ -436,9 +444,8 @@ class InvoiceProcessor {
                 corrected.push('invoice_date');
             }
             if (supplierId !== undefined) {
-                const supplier = db.prepare('SELECT id FROM suppliers WHERE id = ?').get(Number(supplierId));
-                if (!supplier) throw new Error('المورد غير موجود');
-                next.supplierId = supplier.id;
+                next.supplierId = this._existingSupplierId(Number(supplierId));
+                if (!next.supplierId) throw new Error('المورد غير موجود');
                 corrected.push('supplier.name');
             }
 
@@ -450,6 +457,12 @@ class InvoiceProcessor {
         });
 
         return transaction();
+    }
+
+    // Null for an invoice with no supplier, or whose supplier was since
+    // deleted from the database.
+    _existingSupplierId(supplierId) {
+        return db.prepare('SELECT id FROM suppliers WHERE id = ?').get(supplierId)?.id ?? null;
     }
 
     _validationErrors(invoice) {
@@ -604,7 +617,7 @@ class InvoiceProcessor {
         const transaction = db.transaction(() => {
             const invoice = this._requirePendingInvoice(invoiceId);
 
-            if (!invoice.supplier_id) {
+            if (!this._existingSupplierId(invoice.supplier_id)) {
                 throw new Error('لا يمكن اعتماد الفاتورة — اختر المورد أولاً');
             }
             if (this._validationErrors(invoice).some((e) => e.code === 'DATE_MISSING')) {

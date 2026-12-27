@@ -489,3 +489,6 @@ bound to port 3000, so the renderer showed "Unable to reach server."
 - **Bug**: the page's Content-Security-Policy blocked every invoice photo
   (`img-src` lacked the backend origin), so the review gallery never showed them.
 - Added `npm test` (`test/invoice-extract.test.js`).
+- **Bug**: suppliers were matched by the *length* of their names, so an
+  unrelated new supplier could be merged into an existing one. Now only the
+  same name is used automatically; a similar one is left for the user to choose.

@@ -22,7 +22,7 @@ Currency: `دج` (Algerian Dinar). UI language: Arabic (RTL). Domain: wholesale/
 
 1. **Ingest** — An external OCR/AI step (not part of this repo) turns a photo of a supplier invoice into JSON (see `invoice.json` for the exact shape: invoice header, supplier, line items). That JSON is POSTed to `/api/invoices/ocr`.
 2. **Validate** — Required fields, math consistency (`quantity × unit_price ≈ total_price`), balance consistency (`previous_balance + invoice_amount − discount ≈ new_balance`), and duplicate-invoice detection (`invoice_number` + supplier).
-3. **Match the supplier** — Exact (case-insensitive) match, then fuzzy match (substring / length-ratio similarity, threshold 0.85), then auto-create.
+3. **Match the supplier** — Same name (ignoring spelling variants of the same letters) is used; a similar name is left for the user to choose in review; a different name creates a new supplier.
 4. **Match each line item to a product** — Arabic-aware normalization (strips diacritics, unifies alef/ya/kaf variants, strips filler words like "أصلي/عادي") feeding a Jaro-Winkler + token-overlap similarity score, with a learned alias table (`product_aliases`) so repeat OCR spellings resolve instantly.
 5. **Auto-approve or route to human review** — If validation passes and every line item matched with high confidence, the invoice is auto-approved. Otherwise it lands in a review queue where a human confirms matches or creates new products (`/api/invoices/:id/approve`).
 6. **On approval, cascade the business effects**:
@@ -63,7 +63,7 @@ The desktop app is genuinely offline-first: Electron spawns the same Express/SQL
 | Database | SQLite via `better-sqlite3` (synchronous, WAL journal mode, FK enforcement on) |
 | Desktop shell | Electron, spawning the Express backend as a local child process |
 | Frontend | React 19 + TypeScript + Vite, Tailwind v4 + shadcn/ui (hand-written, not CLI-generated), Zustand (UI state), TanStack Query (server state), TanStack Table, React Hook Form + Zod, Recharts, React Router (`HashRouter`), Sonner |
-| Fuzzy matching | Hand-rolled Jaro-Winkler + token-overlap (products), substring/length-ratio (suppliers) |
+| Fuzzy matching | Hand-rolled Jaro-Winkler + token-overlap (products), same matcher, only to ask the user (suppliers) |
 | File upload | `multer` is a declared dependency but **no upload route currently uses it** — invoices arrive as already-extracted JSON, not images |
 | Config | `dotenv` is a declared dependency but **unused** — port (`3000`) and DB path are hardcoded |
 
@@ -142,7 +142,7 @@ src/
   services/
     invoiceProcessor.js      Orchestrates the OCR → validate → match → approve pipeline
     validationService.js     Field/math/duplicate checks
-    supplierMatcher.js       Supplier find-or-create with fuzzy matching
+    supplierMatcher.js       Supplier find-or-create; asks when a name is only similar
     productMatcher.js        Product matching (aliases → exact → Jaro-Winkler+tokens)
     stockService.js          Stock ledger reads/writes
     debtService.js           Supplier debt ledger reads/writes

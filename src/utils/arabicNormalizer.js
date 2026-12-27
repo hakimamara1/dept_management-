@@ -3,7 +3,7 @@
  * Critical for Arabic OCR matching
  * Handles: tashkeel, alef variants, ya/alif maqsura, kaf variants, etc.
  */
-const normalizeArabic = (text) => {
+const normalizeLetters = (text) => {
     if (!text) return '';
 
     return text
@@ -20,10 +20,14 @@ const normalizeArabic = (text) => {
         // Normalize ya variants
         .replace(/[یێېۑ]/g, 'ي')
         // Remove extra spaces
-        .replace(/\s+/g, ' ')
-        // Remove common noise words for matching (optional)
+        .replace(/\s+/g, ' ');
+};
+
+// For product names: also drops words that don't identify the product.
+const normalizeArabic = (text) => {
+    return normalizeLetters(text)
         .replace(/(انواع|اصلي|عادي|مرحي|كائنات)/g, '')
         .trim();
 };
 
-module.exports = { normalizeArabic };
+module.exports = { normalizeArabic, normalizeLetters };
