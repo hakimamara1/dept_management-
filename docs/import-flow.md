@@ -29,8 +29,10 @@ partway through (duplicate check, insert failure), nothing is committed.
 1. Reads each uploaded image into a `data:<mimeType>;base64,<...>` URI — a
    data URI, not a public file URL, because Replicate's servers can't reach
    this app's local dev server (`127.0.0.1`).
+   The model is `DEFAULT_MODEL` in `aiExtractionService.js`, or `REPLICATE_MODEL`
+   from `.env` when set. Replicate retires models (it answers 410 Gone).
 2. `aiExtractionService.extractInvoiceData([{ buffer, mimeType }])` makes one call,
-   `replicate.run("google/gemini-3.1-pro", { input: { prompt: EXTRACTION_PROMPT, images: dataUris } })`.
+   `replicate.run(model, { input: { prompt: EXTRACTION_PROMPT, images: dataUris } })`.
    All pages go in the same request so the model returns one invoice; the
    prompt tells it not to repeat rows visible in two overlapping photos.
    `EXTRACTION_PROMPT` is a fixed, detailed instruction set (see the
@@ -235,7 +237,7 @@ how a wrong approved invoice is cancelled with opposite entries.
 POST /api/invoices/extract  (photo upload — the frontend path)
   │
   ▼
-aiExtractionService: 1–3 images → data URIs → replicate.run(gemini-3.1-pro) → JSON
+aiExtractionService: 1–3 images → data URIs → replicate.run(model) → JSON
   │
   ▼                                    POST /api/invoices/ocr
 processOcrResult(ocrJson) ◀────────────────────┘  (direct JSON — no UI, still callable)

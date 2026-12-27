@@ -12,9 +12,11 @@ if (!fs.existsSync(ENV_PATH)) {
     fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true });
     fs.writeFileSync(
         ENV_PATH,
-        '# Replicate API token — used for AI invoice-photo extraction (google/gemini-3.1-pro).\n' +
+        '# Replicate API token — used for AI invoice-photo extraction.\n' +
         '# Get yours at https://replicate.com/account/api-tokens\n' +
-        'REPLICATE_API_TOKEN=\n'
+        'REPLICATE_API_TOKEN=\n' +
+        '# Optional: use another Replicate model if the default one is retired.\n' +
+        '# REPLICATE_MODEL=\n'
     );
 }
 

@@ -1,7 +1,11 @@
 // services/aiExtractionService.js
 const Replicate = require('replicate');
 
-const MODEL = 'google/gemini-3.1-pro';
+// Replicate retires models: gemini-3.1-pro answered 410 Gone from December
+// 2026. REPLICATE_MODEL in .env replaces this one without a new installer. The
+// model must accept `prompt` and `images`.
+const DEFAULT_MODEL = 'google/gemini-3-pro';
+const getModel = () => process.env.REPLICATE_MODEL?.trim() || DEFAULT_MODEL;
 
 // Verbatim extraction prompt — the output schema here matches
 // invoiceProcessor.processOcrResult()'s expected input field-for-field
@@ -161,16 +165,23 @@ function stripMarkdownFence(text) {
 // images: [{ buffer, mimeType }] — the pages of one invoice, in order.
 async function extractInvoiceData(images) {
   const replicate = getClient();
+  const model = getModel();
 
   let output;
   try {
-    output = await replicate.run(MODEL, {
+    output = await replicate.run(model, {
       input: {
         prompt: EXTRACTION_PROMPT,
-        images: images.map(({ buffer, mimeType }) => `data:${mimeType};base64,${buffer.toString('base64')}`)
+        images: images.map(({ buffer, mimeType }) => `data:${mimeType};base64,${buffer.toString('base64')}`),
+        // Off by default on this model; the retired one used "high". Another
+        // model may not accept the option, so it only goes to the default.
+        ...(model === DEFAULT_MODEL && { thinking_level: 'high' })
       }
     });
   } catch (err) {
+    if (err.response?.status === 410) {
+      throw new Error(`نموذج الذكاء الاصطناعي (${model}) لم يعد متاحاً في Replicate — ضع اسم نموذج آخر في REPLICATE_MODEL داخل ملف .env ثم أعد تشغيل البرنامج`);
+    }
     throw new Error(`فشل الاتصال بخدمة الاستخراج: ${err.message}`);
   }
 

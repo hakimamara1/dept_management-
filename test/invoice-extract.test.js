@@ -13,6 +13,8 @@ process.env.REPLICATE_API_TOKEN = 'test';
 
 let aiAnswer; // what the fake model returns
 let sentImages; // the images it received
+let usedModel;
+let replicateError; // when set, the call fails with it
 const replicatePath = require.resolve('replicate');
 require.cache[replicatePath] = {
     id: replicatePath,
@@ -20,7 +22,9 @@ require.cache[replicatePath] = {
     loaded: true,
     exports: class {
         async run(model, { input }) {
+            usedModel = model;
             sentImages = input.images;
+            if (replicateError) throw replicateError;
             return typeof aiAnswer === 'string' ? aiAnswer : JSON.stringify(aiAnswer);
         }
     }
@@ -43,7 +47,7 @@ before(async () => {
     productId = db.prepare("INSERT INTO products (name, unit) VALUES ('زيت الزيتون', 'piece')").run().lastInsertRowid;
 });
 
-beforeEach(() => { sentImages = null; });
+beforeEach(() => { sentImages = null; replicateError = null; delete process.env.REPLICATE_MODEL; });
 
 after(() => {
     server.close();
@@ -273,4 +277,22 @@ test('unusable AI answers save nothing', async () => {
     }
     assert.equal(countInvoices(), invoices);
     assert.equal(countFiles(), files);
+});
+
+test('the AI model can be replaced from .env', async () => {
+    await upload(invoice());
+    assert.equal(usedModel, 'google/gemini-3-pro');
+    process.env.REPLICATE_MODEL = ' google/another-model ';
+    await upload(invoice());
+    assert.equal(usedModel, 'google/another-model');
+});
+
+test('a retired model gives a message that says what to do, and saves nothing', async () => {
+    const count = () => db.prepare('SELECT COUNT(*) FROM purchase_invoices').pluck().get();
+    const before = count();
+    replicateError = Object.assign(new Error('410 Gone'), { response: { status: 410 } });
+    const res = await upload(invoice());
+    assert.ok(res.status >= 400);
+    assert.match(res.body.error, /REPLICATE_MODEL/);
+    assert.equal(count(), before);
 });

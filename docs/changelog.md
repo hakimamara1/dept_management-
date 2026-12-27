@@ -500,3 +500,11 @@ bound to port 3000, so the renderer showed "Unable to reach server."
   invoice.
 - New columns `purchase_invoices.cancelled_at` and `cancel_reason`.
 - Added `test/invoice-cancel.test.js`.
+
+## Phase 21 — Replace the retired AI model
+
+- **Why**: Replicate removed `google/gemini-3.1-pro` in December 2026 (410
+  Gone), so every photo import failed, on the desktop and the phone.
+- The default is now `google/gemini-3-pro` with
+  `thinking_level: high`. `REPLICATE_MODEL` in `.env`
+  replaces it without a new installer, and a retired model gives a clear message.
